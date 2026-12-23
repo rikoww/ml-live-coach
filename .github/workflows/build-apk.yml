@@ -1,0 +1,63 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Susun file project (hanya pertama kali)
+        run: |
+          if [ -d bundle ]; then
+            cat bundle/*.txt | awk '/^\/\/\/\/ /{f=substr($0,6); if(f=="END"){f="";next} d=f; if(sub(/\/[^\/]*$/,"",d)) system("mkdir -p " d); printf "" > f; next} f!=""{print > f}'
+            keytool -genkeypair -keystore app/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10950 -dname "CN=Android Debug,O=Android,C=US"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git rm -rq bundle
+            git add -A
+            git add -f app/debug.keystore
+            git commit -qm "Susun file project"
+            git push -q
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+
+      - name: Test dan build APK debug
+        run: |
+          set -o pipefail
+          gradle testDebugUnitTest assembleDebug --stacktrace 2>&1 | tee /tmp/build.log
+          cp app/build/outputs/apk/debug/app-debug.apk ML-Live-Coach.apk
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$TOOLS/aapt2" dump badging ML-Live-Coach.apk | tee info-apk.txt
+          "$TOOLS/apksigner" verify --verbose ML-Live-Coach.apk | tee -a info-apk.txt
+
+      - name: Simpan log bila gagal
+        if: failure()
+        run: |
+          mkdir /tmp/log && cd /tmp/log && git init -q -b build-log
+          cp /tmp/build.log . && git add -A
+          git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm "Log build gagal"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" build-log
+
+      - name: Taruh APK di halaman Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" ML-Live-Coach.apk info-apk.txt \
+            --title "ML Live Coach Offline #${{ github.run_number }}" \
+            --notes "Unduh ML-Live-Coach.apk lalu pasang di HP Android."
