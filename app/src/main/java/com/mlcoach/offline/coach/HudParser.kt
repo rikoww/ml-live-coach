@@ -21,7 +21,7 @@ object HudParser {
         listOf("slain", "killed", "defeated", "terbunuh", "dibunuh", "dikalahkan", "tewas", "gugur")
     private val spawnWords = listOf("spawn", "spawns", "soon", "appear", "appeared", "muncul", "segera")
 
-    private val clockRegex = Regex("""(?<![\d:])(\d{1,2})\s?[:;]\s?([0-5]\d)(?![\d:])""")
+    private val clockRegex = Regex("""(?<!\d)(?<!:)(\d{1,2})\s?(?::|;)\s?([0-5]\d)(?!\d)(?!:)""")
     private val scoreRegex = Regex("""^\d{1,2}$""")
 
     fun parse(lines: List<OcrLine>): HudReading {

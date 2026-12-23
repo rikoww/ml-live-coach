@@ -134,7 +134,7 @@ class CoachService : Service() {
                         failures = 0
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (e: Exception) {
+                    } catch (e: Throwable) {
                         Log.w(TAG, "Screenshot gagal dianalisis", e)
                         if (++failures == 3) {
                             CoachStore.state.update { it.copy(message = "Layar gagal dibaca: ${e.message}") }
