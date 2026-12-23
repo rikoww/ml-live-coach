@@ -28,6 +28,8 @@ data class Advice(
     val headline: String,
     /** Alasan saran muncul, dari informasi yang terbaca. */
     val reason: String,
+    /** True bila hanya berasal dari jadwal umum, bukan dari sesuatu yang terlihat. */
+    val scheduled: Boolean = false,
 )
 
 /** Kejadian yang dikenali dari teks pengumuman di layar. */

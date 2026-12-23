@@ -42,6 +42,28 @@ class ReviewTest {
         assertTrue(engine.moments.toString(), engine.moments.none { it.type == AdviceType.FARMING || it.type == AdviceType.ITEM })
     }
 
+    @Test fun `jadwal tidak dicatat, hitung mundur yang terlihat dicatat`() {
+        val far = VisionReading(0.9f, 0.9f, MapPoint(0.2f, 0.8f), emptyList(), emptyList())
+        fun run(pit: Boolean) = ReviewEngine(Profile(Role.JUNGLER)).apply {
+            for (t in 0L..60_000L step 5_000L) {
+                val clock = 80 + (t / 1000).toInt()
+                onText(hud(clock).copy(pitSeconds = if (pit && clock < 150) 150 - clock else null), null, null, t)
+                onVision(far, t)
+            }
+        }.moments
+        assertEquals(emptyList<Moment>(), run(false))
+        assertTrue(run(true).any { it.instruction == "Rotasi ke Turtle sekarang" && it.confidence == 0.9f })
+    }
+
+    @Test fun `keyakinan tidak menjadi nol saat papan skor dibuka`() {
+        val engine = ReviewEngine(Profile(Role.EXP))
+        val danger = VisionReading(0.2f, 0.5f, mid, emptyList(), listOf(MapPoint(0.55f, 0.5f)), 0.95f, 0.8f)
+        engine.onVision(danger, 0)
+        engine.onVision(VisionReading(null, null, null, emptyList(), emptyList(), 0f, 0f), 1_500)
+        engine.onText(hud(300), null, null, 1_500)
+        assertEquals(0.95f, engine.moments.single().confidence)
+    }
+
     @Test fun `yang tidak terbaca ditandai tidak diketahui, bukan nol`() {
         val none = Detections.ofVision(null, 10)
         assertEquals(5, none.size)

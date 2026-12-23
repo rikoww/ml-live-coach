@@ -267,7 +267,7 @@ class CoachEngine(private val timings: ObjectiveTimings = ObjectiveTimings()) {
             return Advice(AdviceType.WAR, "Ikut war jika HP cukup", "Tim memberi tanda menyerang")
         }
         objectiveAdvice(clock, nowMs)?.let { return it }
-        profile.role?.let { Strategy.timedAdvice(it, clock) }?.let { return it }
+        profile.role?.let { Strategy.timedAdvice(it, clock) }?.let { return it.copy(scheduled = true) }
         if (recent(GameEvent.ENEMY_TURRET_DESTROYED, nowMs, 12_000)) {
             return Advice(AdviceType.OBJECTIVE, "Lanjut tekan turret", "Turret musuh baru hancur")
         }
@@ -285,9 +285,9 @@ class CoachEngine(private val timings: ObjectiveTimings = ObjectiveTimings()) {
             val left = next - clock
             return when {
                 left in 1..WARN_BEFORE_S ->
-                    Advice(AdviceType.OBJECTIVE, before(name), "$name muncul sekitar $left detik lagi")
+                    Advice(AdviceType.OBJECTIVE, before(name), "$name muncul sekitar $left detik lagi", confirmedAt != next)
                 left in -REMIND_AFTER_S..0 ->
-                    Advice(AdviceType.OBJECTIVE, during(name), "$name diperkirakan sudah muncul")
+                    Advice(AdviceType.OBJECTIVE, during(name), "$name diperkirakan sudah muncul", confirmedAt != next)
                 else -> null
             }
         }

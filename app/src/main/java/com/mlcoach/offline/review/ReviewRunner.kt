@@ -89,8 +89,7 @@ class ReviewRunner(private val context: Context) {
                     val vision = GameVision.read(frame)
                     var moment = engine.onVision(vision, t)
                     val detections = Detections.ofVision(vision, t).toMutableList()
-                    // Gambar yang sama persis (video dijeda) tidak perlu dibaca ulang.
-                    if (t - lastTextAt >= textEveryMs && changed > STILL) {
+                    if (t - lastTextAt >= textEveryMs) {
                         lastTextAt = t
                         texts++
                         val (found, more) = readText(ocr, image, engine, vision, t)
@@ -174,7 +173,6 @@ class ReviewRunner(private val context: Context) {
         private const val VISION_STEP_MS = 1_500L
         private const val FRAME_GAP_MS = 5_000L
         private const val MAX_WIDTH = 1600f
-        private const val STILL = 0.0005f
         private const val BIG_CHANGE = 0.12f
 
         fun time(ms: Long) = "%d:%02d".format(ms / 60_000, ms / 1000 % 60)

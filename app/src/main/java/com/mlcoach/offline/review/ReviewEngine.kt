@@ -11,7 +11,7 @@ import com.mlcoach.offline.vision.Frame
 import com.mlcoach.offline.vision.VisionReading
 import kotlin.math.abs
 
-enum class Origin(val label: String) { LOCAL("HP"), RULE("Server"), AI("AI") }
+enum class Origin(val label: String) { LOCAL("Analisis lokal"), RULE("Aturan server"), AI("AI") }
 
 /** Catatan coach pada satu titik waktu rekaman. */
 data class Moment(
@@ -40,7 +40,8 @@ class ReviewEngine(profile: Profile) {
 
     /** @return momen baru bila ada. */
     fun onVision(reading: VisionReading?, tMs: Long): Moment? {
-        lastVision = reading
+        // Saat papan skor menutup layar, bacaan terakhir tetap menjadi dasar saran yang tampil.
+        if (reading != null && reading.mapVisible) lastVision = reading
         return record(coach.onVision(reading, tMs), tMs)
     }
 
@@ -68,7 +69,7 @@ class ReviewEngine(profile: Profile) {
         // Tips umum dan saran item bukan momen: isinya tidak berasal dari kejadian di rekaman.
         val important = advice.type in setOf(AdviceType.RETREAT, AdviceType.WAR, AdviceType.OBJECTIVE, AdviceType.DEFEND) ||
             advice.headline.startsWith("Tertinggal")
-        if (!important) return null
+        if (!important || advice.scheduled) return null
         val v = lastVision
         val confidence = when {
             advice.type == AdviceType.OBJECTIVE -> if (result.objective?.confirmed == true) 0.9f else 0.5f
