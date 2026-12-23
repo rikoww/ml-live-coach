@@ -127,4 +127,32 @@ class CoachEngineTest {
         cases.forEach { (text, event) -> assertEquals(text, event, HudParser.eventOf(text)) }
         assertNull(HudParser.eventOf("Halo semua"))
     }
+
+    @Test fun `saran objektif mengikuti role`() {
+        engine.profile = Profile(Role.JUNGLER)
+        warmUp(90)
+        assertEquals("Simpan Retribution, ke Turtle", step(98, hud("1:38", 0, 0)).advice.headline)
+        engine.profile = Profile(Role.GOLD)
+        assertEquals("Tetap farm, awas gank", step(102, hud("1:42", 0, 0)).advice.headline)
+    }
+
+    @Test fun `item counter muncul setelah gugur`() {
+        engine.profile = Profile(Role.GOLD, Damage.PHYSICAL, setOf(Threat.HEAL))
+        warmUp(400)
+        step(408, hud("6:48", 0, 1, "You have been slain"))
+        val advice = step(422, hud("7:02", 0, 1)).advice
+        assertEquals(AdviceType.ITEM, advice.type)
+        assertEquals("Siapkan Sea Halberd", advice.headline)
+    }
+
+    @Test fun `setiap role punya isi dan saran muat di panel`() {
+        for (role in Role.entries) {
+            assertEquals(5, Strategy.heroes(role).size)
+            val texts = (0..1300 step 5).mapNotNull { Strategy.timedAdvice(role, it)?.headline } +
+                listOf("Turtle", "Lord").flatMap {
+                    listOf(Strategy.beforeObjective(role, it), Strategy.duringObjective(role, it))
+                } + (Strategy.calmTips(role, false) + Strategy.calmTips(role, true)).map { it.headline }
+            texts.forEach { assertEquals(it, true, it.length <= 36) }
+        }
+    }
 }

@@ -19,6 +19,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mlcoach.offline.coach.Damage
+import com.mlcoach.offline.coach.Profile
+import com.mlcoach.offline.coach.Role
+import com.mlcoach.offline.coach.Threat
 import com.mlcoach.offline.service.CoachService
 import com.mlcoach.offline.ui.CoachTheme
 import com.mlcoach.offline.ui.HomeScreen
@@ -48,7 +52,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(transparent), SystemBarStyle.dark(transparent))
 
         val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
-        CoachStore.state.update { it.copy(intervalSeconds = prefs.getInt("interval", 4).coerceIn(3, 5)) }
+        val names = prefs.getStringSet("threats", null).orEmpty()
+        val profile = Profile(
+            role = Role.entries.find { it.name == prefs.getString("role", null) },
+            damage = Damage.entries.find { it.name == prefs.getString("damage", null) } ?: Damage.PHYSICAL,
+            threats = Threat.entries.filter { it.name in names }.toSet(),
+        )
+        CoachStore.state.update {
+            it.copy(intervalSeconds = prefs.getInt("interval", 4).coerceIn(3, 5), profile = profile)
+        }
 
         setContent {
             val state by CoachStore.state.collectAsStateWithLifecycle()
@@ -67,6 +79,14 @@ class MainActivity : ComponentActivity() {
                     onInterval = { seconds ->
                         CoachStore.state.update { it.copy(intervalSeconds = seconds) }
                         prefs.edit().putInt("interval", seconds).apply()
+                    },
+                    onProfile = { picked ->
+                        CoachStore.state.update { it.copy(profile = picked) }
+                        prefs.edit()
+                            .putString("role", picked.role?.name)
+                            .putString("damage", picked.damage.name)
+                            .putStringSet("threats", picked.threats.map { it.name }.toSet())
+                            .apply()
                     },
                 )
             }

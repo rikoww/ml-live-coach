@@ -25,6 +25,7 @@ val AdviceType.color: Color
         AdviceType.RETREAT -> Color(0xFFFF5F57)
         AdviceType.OBJECTIVE -> CoachColors.GoldBright
         AdviceType.DEFEND -> Color(0xFF6DB7FF)
+        AdviceType.ITEM -> Color(0xFFC79BFF)
     }
 
 @Composable

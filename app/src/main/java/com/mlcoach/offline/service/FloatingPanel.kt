@@ -53,6 +53,10 @@ class FloatingPanel(private val context: Context) {
             setViewTreeLifecycleOwner(panelOwner)
             setViewTreeSavedStateRegistryOwner(panelOwner)
             addView(composeView)
+            // Isi panel bisa bertambah tinggi atau layar berputar; jangan sampai terpotong.
+            addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+                if (r - l != oldR - oldL || b - t != oldB - oldT) post { keepOnScreen() }
+            }
         }
         val screen = screenSize()
         params.x = (screen.widthPixels * 0.03f).toInt()
@@ -85,6 +89,8 @@ class FloatingPanel(private val context: Context) {
     fun keepOnScreen() {
         val view = root ?: return
         moveTo(view, params.x, params.y)
+        // Ukuran layar kadang baru berubah sesaat setelah rotasi.
+        view.postDelayed({ if (root === view) moveTo(view, params.x, params.y) }, 600)
     }
 
     private fun moveTo(view: DraggableFrame, x: Int, y: Int) {

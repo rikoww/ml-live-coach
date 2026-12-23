@@ -109,6 +109,7 @@ class CoachService : Service() {
                     running = true,
                     minimized = it.minimized,
                     intervalSeconds = it.intervalSeconds,
+                    profile = it.profile,
                     advice = CoachUiState.IDLE_ADVICE.copy(reason = "Buka Mobile Legends"),
                 )
             }
@@ -158,6 +159,7 @@ class CoachService : Service() {
         } finally {
             frame.recycle()
         }
+        engine.profile = CoachStore.state.value.profile
         val result = engine.update(HudParser.parse(lines), now)
         CoachStore.state.update {
             if (!it.running) return@update it

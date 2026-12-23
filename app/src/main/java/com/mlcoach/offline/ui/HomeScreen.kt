@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +29,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mlcoach.offline.CoachUiState
+import com.mlcoach.offline.coach.DATA_DATE
+import com.mlcoach.offline.coach.Damage
+import com.mlcoach.offline.coach.Profile
+import com.mlcoach.offline.coach.Role
+import com.mlcoach.offline.coach.Strategy
+import com.mlcoach.offline.coach.Threat
 
 @Composable
 fun HomeScreen(
@@ -38,6 +46,7 @@ fun HomeScreen(
     onMinimize: () -> Unit,
     onOpenGame: () -> Unit,
     onInterval: (Int) -> Unit,
+    onProfile: (Profile) -> Unit,
 ) {
     Column(
         Modifier
@@ -79,6 +88,8 @@ fun HomeScreen(
             SecondaryButton("MINIMIZE", Modifier.weight(1f), state.running, onMinimize)
         }
 
+        StrategyCards(state.profile, onProfile)
+
         Card {
             Text("Ambil screenshot setiap", color = CoachColors.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
@@ -117,6 +128,74 @@ fun HomeScreen(
             color = CoachColors.Muted,
             fontSize = 14.sp,
         )
+    }
+}
+
+@Composable
+private fun StrategyCards(profile: Profile, onProfile: (Profile) -> Unit) {
+    Card {
+        CardTitle("Role kamu")
+        Choices(Role.entries, { it.label }, { it == profile.role }) { role ->
+            val damage = when (role) {
+                Role.MID -> Damage.MAGIC
+                Role.ROAM -> Damage.TANK
+                else -> Damage.PHYSICAL
+            }
+            onProfile(profile.copy(role = role, damage = damage))
+        }
+        Spacer(Modifier.height(14.dp))
+        CardTitle("Jenis build")
+        Choices(Damage.entries, { it.label }, { it == profile.damage }) { onProfile(profile.copy(damage = it)) }
+    }
+    val role = profile.role ?: return
+    Card {
+        CardTitle("Saran hero ${role.label}")
+        Strategy.heroes(role).forEach { NameAndReason(it.name, it.reason) }
+        Text("Data $DATA_DATE. Meta bisa berubah.", color = CoachColors.Muted, fontSize = 14.sp)
+    }
+    Card {
+        CardTitle("Tim musuh punya apa?")
+        Choices(Threat.entries, { it.label }, { it in profile.threats }) { threat ->
+            val threats = if (threat in profile.threats) profile.threats - threat else profile.threats + threat
+            onProfile(profile.copy(threats = threats))
+        }
+        val counters = Strategy.counterItems(profile)
+        if (counters.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
+            CardTitle("Item counter")
+            counters.forEach { NameAndReason(it.name, it.reason) }
+        }
+        Spacer(Modifier.height(14.dp))
+        CardTitle("Item inti")
+        Strategy.coreItems(role, profile.damage).forEach { NameAndReason(it.name, it.reason) }
+    }
+}
+
+@Composable
+private fun CardTitle(text: String) {
+    Text(text, color = CoachColors.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(8.dp))
+}
+
+@Composable
+private fun NameAndReason(name: String, reason: String) {
+    Column(Modifier.padding(bottom = 8.dp)) {
+        Text(name, color = CoachColors.GoldBright, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Text(reason, color = CoachColors.Muted, fontSize = 15.sp)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> Choices(options: List<T>, label: (T) -> String, selected: (T) -> Boolean, onPick: (T) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        options.forEach { option ->
+            if (selected(option)) {
+                PrimaryButton(label(option), Modifier, true, { onPick(option) }, 15)
+            } else {
+                SecondaryButton(label(option), Modifier, true, { onPick(option) }, 15)
+            }
+        }
     }
 }
 

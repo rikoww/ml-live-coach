@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mlcoach.offline.CoachStore
 import com.mlcoach.offline.CoachUiState
+import com.mlcoach.offline.coach.AdviceType
 import kotlinx.coroutines.flow.update
 
 /** Isi panel melayang: bentuk penuh, atau label kecil saat diperkecil. */
@@ -53,7 +54,14 @@ private fun MiniPanel(state: CoachUiState, onExpand: () -> Unit) {
             .clickable(onClickLabel = "Perbesar panel", onClick = onExpand)
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
-        Text(state.advice.type.label, color = state.advice.type.color, fontSize = 15.sp, fontWeight = FontWeight.Black)
+        // Saat diperkecil, kalimat hanya muncul bila ada yang penting.
+        val calm = state.advice.type in listOf(AdviceType.WAITING, AdviceType.FARMING, AdviceType.ITEM)
+        Text(
+            if (calm) state.advice.type.label else state.advice.headline,
+            color = state.advice.type.color,
+            fontSize = if (calm) 14.sp else 18.sp,
+            fontWeight = FontWeight.Black,
+        )
     }
 }
 

@@ -21,6 +21,9 @@ data class ObjectiveTimings(
  */
 class CoachEngine(private val timings: ObjectiveTimings = ObjectiveTimings()) {
 
+    /** Pilihan pengguna: role, jenis damage, dan ancaman tim musuh. */
+    var profile = Profile()
+
     private data class Kill(val atMs: Long, val ally: Int, val enemy: Int)
 
     // Jam pertandingan: nilai terakhir yang terbaca + waktu nyata yang berlalu sejak itu.
@@ -199,6 +202,7 @@ class CoachEngine(private val timings: ObjectiveTimings = ObjectiveTimings()) {
         if (recent(GameEvent.PLAYER_DEAD, nowMs, 10_000)) {
             return Advice(AdviceType.RETREAT, "Jangan maju sendirian", "Kamu baru gugur, tunggu tim berkumpul")
         }
+        if (recent(GameEvent.PLAYER_DEAD, nowMs, 22_000)) itemAdvice(clock)?.let { return it }
         if (recent(GameEvent.PING_RETREAT, nowMs, 8_000)) {
             return Advice(AdviceType.RETREAT, "Mundur sekarang", "Tim memberi tanda mundur")
         }
@@ -217,7 +221,7 @@ class CoachEngine(private val timings: ObjectiveTimings = ObjectiveTimings()) {
             return when {
                 lordUp -> Advice(AdviceType.OBJECTIVE, "Ambil Lord sekarang!", reason)
                 turtleUp -> Advice(AdviceType.OBJECTIVE, "Ambil Turtle sekarang!", reason)
-                else -> Advice(AdviceType.WAR, "Gabung tim, tekan musuh!", reason)
+                else -> Advice(AdviceType.WAR, profile.role?.let(Strategy::whenAhead) ?: "Gabung tim, tekan musuh!", reason)
             }
         }
         if (momentum == -1) {
@@ -227,6 +231,7 @@ class CoachEngine(private val timings: ObjectiveTimings = ObjectiveTimings()) {
             return Advice(AdviceType.WAR, "Ikut war jika HP cukup", "Tim memberi tanda menyerang")
         }
         objectiveAdvice(clock, nowMs)?.let { return it }
+        profile.role?.let { Strategy.timedAdvice(it, clock) }?.let { return it }
         if (recent(GameEvent.ENEMY_TURRET_DESTROYED, nowMs, 12_000)) {
             return Advice(AdviceType.OBJECTIVE, "Lanjut tekan turret", "Turret musuh baru hancur")
         }
@@ -237,27 +242,44 @@ class CoachEngine(private val timings: ObjectiveTimings = ObjectiveTimings()) {
     }
 
     private fun objectiveAdvice(clock: Int, nowMs: Long): Advice? {
+        val role = profile.role
+        fun before(name: String) = role?.let { Strategy.beforeObjective(it, name) } ?: "Siap ke $name"
+        fun during(name: String) = role?.let { Strategy.duringObjective(it, name) } ?: "Rebut $name bersama tim"
         fun forObjective(name: String, next: Int): Advice? {
             val left = next - clock
             return when {
                 left in 1..WARN_BEFORE_S ->
-                    Advice(AdviceType.OBJECTIVE, "Siap ke $name", "Muncul sekitar $left detik lagi")
+                    Advice(AdviceType.OBJECTIVE, before(name), "$name muncul sekitar $left detik lagi")
                 left in -REMIND_AFTER_S..0 ->
-                    Advice(AdviceType.OBJECTIVE, "Rebut $name bersama tim", "$name diperkirakan sudah muncul")
+                    Advice(AdviceType.OBJECTIVE, during(name), "$name diperkirakan sudah muncul")
                 else -> null
             }
         }
         if (recent(GameEvent.LORD_SOON, nowMs, 12_000)) {
-            return Advice(AdviceType.OBJECTIVE, "Siap ke Lord", "Lord segera muncul")
+            return Advice(AdviceType.OBJECTIVE, before("Lord"), "Lord segera muncul")
         }
         if (recent(GameEvent.TURTLE_SOON, nowMs, 12_000)) {
-            return Advice(AdviceType.OBJECTIVE, "Siap ke Turtle", "Turtle segera muncul")
+            return Advice(AdviceType.OBJECTIVE, before("Turtle"), "Turtle segera muncul")
         }
         forObjective("Lord", lordNext)?.let { return it }
         return turtleNext?.takeIf { clock < timings.lordFirst }?.let { forObjective("Turtle", it) }
     }
 
+    /** Item counter yang bergantian tiap menit; null bila pengguna belum menandai ancaman. */
+    private fun itemAdvice(clock: Int): Advice? {
+        val items = Strategy.counterItems(profile)
+        if (items.isEmpty()) return null
+        val item = items[(clock / 60) % items.size]
+        return Advice(AdviceType.ITEM, "Siapkan ${item.name}", item.reason)
+    }
+
     private fun farming(clock: Int): Advice {
+        val slot = clock / ROLE_TIP_ROTATE_S
+        profile.role?.let { role ->
+            if (slot % 3 == 2) itemAdvice(clock)?.let { return it }
+            val roleTips = Strategy.calmTips(role, clock >= LATE_GAME)
+            return roleTips[slot % roleTips.size]
+        }
         val tips = when {
             clock < timings.turtleFirst -> EARLY_TIPS
             clock < LATE_GAME -> MID_TIPS
@@ -283,6 +305,7 @@ class CoachEngine(private val timings: ObjectiveTimings = ObjectiveTimings()) {
         const val REMIND_AFTER_S = 20
         const val LATE_GAME = 12 * 60
         const val TIP_ROTATE_S = 20
+        const val ROLE_TIP_ROTATE_S = 30
 
         val EARLY_TIPS = listOf(
             Advice(AdviceType.FARMING, "Bersihkan minion", "Awal game: kejar gold dan level"),

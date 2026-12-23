@@ -19,6 +19,7 @@ enum class AdviceType(val label: String) {
     RETREAT("RETREAT"),
     OBJECTIVE("OBJECTIVE"),
     DEFEND("DEFEND"),
+    ITEM("ITEM"),
 }
 
 data class Advice(
