@@ -11,20 +11,31 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
-      - name: Susun file project (hanya pertama kali)
+      - name: Terapkan perbaikan 1.0.1 (hanya sekali)
         run: |
-          if [ -d bundle ]; then
-            cat bundle/*.txt | awk '/^\/\/\/\/ /{f=substr($0,6); if(f=="END"){f="";next} d=f; if(sub(/\/[^\/]*$/,"",d)) system("mkdir -p " d); printf "" > f; next} f!=""{print > f}'
-            keytool -genkeypair -keystore app/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10950 -dname "CN=Android Debug,O=Android,C=US"
+          python3 - <<'PY'
+          import pathlib
+          def ganti(berkas, lama, baru):
+              p = pathlib.Path(berkas); s = p.read_text()
+              if lama in s: p.write_text(s.replace(lama, baru))
+          src = "app/src/main/java/com/mlcoach/offline/"
+          ganti(src + "coach/HudParser.kt",
+                r'Regex("""(?<![\d:])(\d{1,2})\s?[:;]\s?([0-5]\d)(?![\d:])""")',
+                r'Regex("""(?<!\d)(?<!:)(\d{1,2})\s?(?::|;)\s?([0-5]\d)(?!\d)(?!:)""")')
+          ganti(src + "service/CoachService.kt",
+                '} catch (e: Exception) {\n                        Log.w(',
+                '} catch (e: Throwable) {\n                        Log.w(')
+          ganti("app/build.gradle.kts", 'versionCode = 1\n', 'versionCode = 2\n')
+          ganti("app/build.gradle.kts", '"1.0.0"', '"1.0.1"')
+          PY
+          if ! git diff --quiet; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git rm -rq bundle
-            git add -A
-            git add -f app/debug.keystore
-            git commit -qm "Susun file project"
+            git commit -qam "Perbaiki crash saat membaca jam pertandingan"
             git push -q
           fi
 
@@ -32,32 +43,127 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14.3'
 
-      - name: Test dan build APK debug
+      - name: Test dan build APK untuk HP
         run: |
-          set -o pipefail
-          gradle testDebugUnitTest assembleDebug --stacktrace 2>&1 | tee /tmp/build.log
-          cp app/build/outputs/apk/debug/app-debug.apk ML-Live-Coach.apk
-          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$TOOLS/aapt2" dump badging ML-Live-Coach.apk | tee info-apk.txt
-          "$TOOLS/apksigner" verify --verbose ML-Live-Coach.apk | tee -a info-apk.txt
+          mkdir -p /tmp/hasil && set -o pipefail
+          gradle testDebugUnitTest assembleDebug --stacktrace 2>&1 | tee /tmp/hasil/build.log
+          cp app/build/outputs/apk/debug/app-debug.apk /tmp/ML-Live-Coach.apk
 
-      - name: Simpan log bila gagal
-        if: failure()
+      - name: Build versi emulator dengan layar game tiruan
         run: |
-          mkdir /tmp/log && cd /tmp/log && git init -q -b build-log
-          cp /tmp/build.log . && git add -A
-          git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm "Log build gagal"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" build-log
+          mkdir -p app/src/debug/java/com/mlcoach/offline
+          cat > app/src/debug/AndroidManifest.xml <<'X'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application>
+                  <activity android:name="com.mlcoach.offline.FakeGame" android:exported="true"
+                      android:taskAffinity="fake.game" android:screenOrientation="landscape" />
+              </application>
+          </manifest>
+          X
+          cat > app/src/debug/java/com/mlcoach/offline/FakeGame.kt <<'K'
+          package com.mlcoach.offline
+          import android.app.Activity
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.Paint
+          import android.os.Bundle
+          import android.os.SystemClock
+          import android.view.View
+          class FakeGame : Activity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val mulai = SystemClock.elapsedRealtime()
+                  setContentView(object : View(this) {
+                      val cat = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER }
+                      override fun onDraw(c: Canvas) {
+                          c.drawColor(Color.rgb(30, 70, 45))
+                          val t = ((SystemClock.elapsedRealtime() - mulai) / 1000).toInt()
+                          val jam = 180 + t
+                          cat.textSize = height * 0.045f
+                          c.drawText("%d:%02d".format(jam / 60, jam % 60), width * 0.5f, height * 0.09f, cat)
+                          c.drawText(if (t < 20) "5" else "7", width * 0.43f, height * 0.09f, cat)
+                          c.drawText(if (t < 55) "3" else "7", width * 0.57f, height * 0.09f, cat)
+                          postInvalidateDelayed(500)
+                      }
+                  })
+              }
+          }
+          K
+          sed -i 's/"arm64-v8a", "armeabi-v7a"/"x86_64"/' app/build.gradle.kts
+          gradle assembleDebug -q
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
 
-      - name: Taruh APK di halaman Releases
+      - name: Tulis skenario uji
+        run: |
+          cat > /tmp/tap.py <<'PY'
+          import re, subprocess, sys, time
+          akhir = time.time() + 25
+          while time.time() < akhir:
+              subprocess.run("adb shell uiautomator dump /sdcard/u.xml", shell=True, capture_output=True)
+              xml = subprocess.run("adb shell cat /sdcard/u.xml", shell=True, capture_output=True, text=True).stdout
+              for t in sys.argv[1:]:
+                  m = re.search(r'text="%s"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(t), xml)
+                  if m:
+                      a, b, c, d = map(int, m.groups())
+                      subprocess.run(f"adb shell input tap {(a+c)//2} {(b+d)//2}", shell=True)
+                      print("ketuk", t); sys.exit()
+              time.sleep(1)
+          print("tidak ketemu", sys.argv[1:])
+          PY
+          cat > /tmp/uji.sh <<'SH'
+          P=com.mlcoach.offline
+          foto() { adb exec-out screencap -p > /tmp/hasil/$1.png; echo "$1 pid=$(adb shell pidof $P)"; }
+          adb logcat -G 16M; adb logcat -c
+          adb install -g app/build/outputs/apk/debug/app-debug.apk
+          adb shell appops set $P SYSTEM_ALERT_WINDOW allow
+          adb shell am start -n $P/.MainActivity
+          sleep 8
+          python3 /tmp/tap.py START
+          sleep 3
+          python3 /tmp/tap.py Start
+          sleep 4; PID1=$(adb shell pidof $P)
+          adb shell am start -n $P/.FakeGame
+          sleep 16; foto 1-tenang
+          sleep 16; foto 2-unggul
+          sleep 32; foto 3-kalah
+          python3 /tmp/tap.py MINIMIZE
+          sleep 2; foto 4-kecil
+          adb shell am start -n $P/.MainActivity
+          sleep 5; foto 5-kembali
+          PID2=$(adb shell pidof $P)
+          adb logcat -d -b main,system,crash > /tmp/hasil/logcat.txt
+          echo "pid $PID1 -> $PID2"
+          if [ -n "$PID1" ] && [ "$PID1" = "$PID2" ]; then echo LOLOS > /tmp/hasil/status.txt; else echo CRASH > /tmp/hasil/status.txt; fi
+          SH
+
+      - name: Jalankan di emulator Android 15
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: bash /tmp/uji.sh 2>&1 | tee /tmp/hasil/langkah.txt
+
+      - name: Simpan hasil uji
+        if: always()
+        run: |
+          mkdir -p /tmp/hasil && cd /tmp/hasil && echo "run ${{ github.run_number }}" > run.txt && git init -q -b hasil-build && git add -A
+          git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm "Hasil build ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" hasil-build
+
+      - name: Rilis APK bila lolos uji
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "build-${{ github.run_number }}" ML-Live-Coach.apk info-apk.txt \
+          grep -q LOLOS /tmp/hasil/status.txt
+          gh release create "build-${{ github.run_number }}" /tmp/ML-Live-Coach.apk \
+            --target "$(git rev-parse HEAD)" \
             --title "ML Live Coach Offline #${{ github.run_number }}" \
             --notes "Unduh ML-Live-Coach.apk lalu pasang di HP Android."
