@@ -1,0 +1,647 @@
+//// app/src/main/java/com/mlcoach/offline/coach/Models.kt
+package com.mlcoach.offline.coach
+
+/** Satu baris teks hasil OCR. Koordinat dinormalisasi 0..1 terhadap ukuran layar. */
+data class OcrLine(
+    val text: String,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+) {
+    val centerX: Float get() = (left + right) / 2f
+    val centerY: Float get() = (top + bottom) / 2f
+}
+
+enum class AdviceType(val label: String) {
+    WAITING("SIAGA"),
+    FARMING("FARMING"),
+    WAR("WAR"),
+    RETREAT("RETREAT"),
+    OBJECTIVE("OBJECTIVE"),
+    DEFEND("DEFEND"),
+}
+
+data class Advice(
+    val type: AdviceType,
+    /** Kalimat perintah singkat, dibaca sekilas saat bermain. */
+    val headline: String,
+    /** Alasan saran muncul, dari informasi yang terbaca. */
+    val reason: String,
+)
+
+/** Kejadian yang dikenali dari teks pengumuman di layar. */
+enum class GameEvent {
+    BASE_UNDER_ATTACK,
+    OWN_TURRET_LOST,
+    ENEMY_TURRET_DESTROYED,
+    PLAYER_DEAD,
+    ALLY_SLAIN,
+    ENEMY_SLAIN,
+    TURTLE_SLAIN,
+    LORD_SLAIN,
+    TURTLE_SOON,
+    LORD_SOON,
+    PING_RETREAT,
+    PING_ATTACK,
+    MATCH_END,
+}
+
+/** Semua yang berhasil dibaca dari satu screenshot. */
+data class HudReading(
+    val clockSeconds: Int?,
+    val allyKills: Int?,
+    val enemyKills: Int?,
+    val events: Set<GameEvent>,
+)
+
+data class CoachResult(
+    val advice: Advice,
+    val clockSeconds: Int?,
+    val allyKills: Int?,
+    val enemyKills: Int?,
+    /** Mis. "Turtle 0:35", atau null bila belum ada jam pertandingan. */
+    val nextObjective: String?,
+)
+
+fun formatClock(totalSeconds: Int): String =
+    "${totalSeconds / 60}:${(totalSeconds % 60).toString().padStart(2, '0')}"
+//// app/src/main/java/com/mlcoach/offline/coach/HudParser.kt
+package com.mlcoach.offline.coach
+
+import kotlin.math.abs
+
+/**
+ * Mengubah teks OCR menjadi informasi pertandingan.
+ *
+ * Teks pengumuman bisa berbeda per bahasa dan patch. Jika sebuah pengumuman tidak dikenali,
+ * lihat kartu "Teks terbaca terakhir" di aplikasi lalu tambahkan katanya ke daftar di bawah.
+ */
+object HudParser {
+
+    private val turretWords = listOf("turret", "tower", "menara")
+    private val baseWords = listOf("base", "markas")
+    private val attackedWords = listOf("attack", "attacked", "diserang")
+    private val destroyedWords = listOf("destroyed", "hancur", "dihancurkan")
+    private val ownWords = listOf("your", "our", "ally", "allied", "kita", "kamu", "sekutu")
+    private val allyWords = listOf("ally", "teammate", "teman", "sekutu", "rekan")
+    private val enemyWords = listOf("enemy", "enemies", "musuh", "lawan")
+    private val slainWords =
+        listOf("slain", "killed", "defeated", "terbunuh", "dibunuh", "dikalahkan", "tewas", "gugur")
+    private val spawnWords = listOf("spawn", "spawns", "soon", "appear", "appeared", "muncul", "segera")
+
+    private val clockRegex = Regex("""(?<![\d:])(\d{1,2})\s?[:;]\s?([0-5]\d)(?![\d:])""")
+    private val scoreRegex = Regex("""^\d{1,2}$""")
+
+    fun parse(lines: List<OcrLine>): HudReading {
+        val hud = lines.filter { it.centerY < 0.20f && it.centerX in 0.25f..0.80f }
+
+        // Jam pertandingan: format m:ss di bagian atas, yang paling dekat ke tengah.
+        val clockHit = hud
+            .mapNotNull { line -> clockRegex.find(fixDigits(line.text))?.let { line to it } }
+            .minByOrNull { (line, _) -> abs(line.centerX - 0.5f) + line.centerY }
+
+        var clock: Int? = null
+        var ally: Int? = null
+        var enemy: Int? = null
+        if (clockHit != null) {
+            val (clockLine, match) = clockHit
+            clock = match.groupValues[1].toInt() * 60 + match.groupValues[2].toInt()
+
+            // Skor kill: angka terdekat di kiri (tim sendiri) dan kanan (musuh) jam.
+            val fixed = fixDigits(clockLine.text)
+            ally = Regex("""(\d{1,2})\s*$""").find(fixed.substring(0, match.range.first))
+                ?.groupValues?.get(1)?.toInt()
+            enemy = Regex("""^\s*(\d{1,2})(?!\d)""").find(fixed.substring(match.range.last + 1))
+                ?.groupValues?.get(1)?.toInt()
+
+            val numbers = hud
+                .filter { it !== clockLine && abs(it.centerX - clockLine.centerX) < 0.18f }
+                .mapNotNull { line ->
+                    fixDigits(line.text).trim().takeIf(scoreRegex::matches)?.let { line.centerX to it.toInt() }
+                }
+            ally = ally ?: numbers.filter { it.first < clockLine.centerX }.maxByOrNull { it.first }?.second
+            enemy = enemy ?: numbers.filter { it.first > clockLine.centerX }.minByOrNull { it.first }?.second
+        }
+        // Hanya dipakai bila kedua sisi terbaca, supaya angka nyasar tidak dianggap skor.
+        val scoreOk = ally != null && enemy != null
+        return HudReading(
+            clockSeconds = clock,
+            allyKills = if (scoreOk) ally else null,
+            enemyKills = if (scoreOk) enemy else null,
+            events = lines.mapNotNull { eventOf(it.text) }.toSet(),
+        )
+    }
+
+    internal fun eventOf(raw: String): GameEvent? {
+        val words = raw.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+        if (words.isEmpty() || words.size > 12) return null
+        fun has(options: List<String>) = words.any { w -> options.any { similar(w, it) } }
+        fun has(vararg options: String) = has(options.toList())
+
+        if (words.size <= 2 && has("victory", "defeat", "kemenangan", "kekalahan")) return GameEvent.MATCH_END
+
+        val turret = has(turretWords)
+        if ((turret || has(baseWords)) && has(attackedWords) && !has(enemyWords)) {
+            return GameEvent.BASE_UNDER_ATTACK
+        }
+        if (turret && has(destroyedWords)) {
+            return when {
+                has(ownWords) -> GameEvent.OWN_TURRET_LOST
+                has(enemyWords) -> GameEvent.ENEMY_TURRET_DESTROYED
+                else -> null
+            }
+        }
+
+        val slain = has(slainWords)
+        if (has("turtle")) return if (slain) GameEvent.TURTLE_SLAIN else if (has(spawnWords)) GameEvent.TURTLE_SOON else null
+        if ("lord" in words) return if (slain) GameEvent.LORD_SLAIN else if (has(spawnWords)) GameEvent.LORD_SOON else null
+
+        if (has("respawn", "respawning")) return GameEvent.PLAYER_DEAD
+        if (slain) {
+            val allyMentioned = has(allyWords)
+            val enemyMentioned = has(enemyWords)
+            val passive = "been" in words || "telah" in words
+            return when {
+                "you" in words && passive -> GameEvent.PLAYER_DEAD
+                "kamu" in words && has("terbunuh", "dibunuh", "dikalahkan", "gugur") && !enemyMentioned ->
+                    GameEvent.PLAYER_DEAD
+                "you" in words && enemyMentioned -> GameEvent.ENEMY_SLAIN
+                allyMentioned && !enemyMentioned -> GameEvent.ALLY_SLAIN
+                enemyMentioned && !allyMentioned -> GameEvent.ENEMY_SLAIN
+                else -> null
+            }
+        }
+
+        // Quick chat tim. Dibatasi kalimat pendek supaya obrolan panjang tidak ikut terbaca.
+        if (words.size <= 6) {
+            if (has("retreat", "mundur")) return GameEvent.PING_RETREAT
+            if (has("launch", "serang", "gather", "kumpul")) return GameEvent.PING_ATTACK
+        }
+        return null
+    }
+
+    /** OCR sering membaca 0 sebagai O dan 1 sebagai l/I; betulkan hanya bila teksnya memang angka. */
+    private fun fixDigits(text: String): String {
+        val fixed = text
+            .replace('O', '0').replace('o', '0')
+            .replace('I', '1').replace('l', '1').replace('|', '1')
+        return if (fixed.any { it.isLetter() }) text else fixed
+    }
+
+    /** Toleransi satu huruf salah untuk kata panjang (mis. "turtie" untuk "turtle"). */
+    private fun similar(word: String, target: String): Boolean {
+        if (word == target) return true
+        if (target.length < 6 || abs(word.length - target.length) > 1) return false
+        return editDistance(word, target) <= 1
+    }
+
+    private fun editDistance(a: String, b: String): Int {
+        var prev = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val cur = IntArray(b.length + 1)
+            cur[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                cur[j] = minOf(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
+            }
+            prev = cur
+        }
+        return prev[b.length]
+    }
+}
+//// app/src/main/java/com/mlcoach/offline/coach/CoachEngine.kt
+package com.mlcoach.offline.coach
+
+import kotlin.math.abs
+
+/**
+ * Waktu objektif (detik pertandingan). Angka ini perkiraan dan bisa berubah tiap patch;
+ * cukup ubah di sini bila Moonton menggantinya.
+ */
+data class ObjectiveTimings(
+    val turtleFirst: Int = 2 * 60,
+    val turtleRespawn: Int = 2 * 60,
+    val lordFirst: Int = 8 * 60,
+    val lordRespawn: Int = 3 * 60,
+    val lordLateFrom: Int = 18 * 60,
+    val lordLateRespawn: Int = 150,
+)
+
+/**
+ * Mesin saran berbasis aturan. Tidak menyentuh Android sama sekali, sehingga bisa diuji di JVM.
+ * Tidak thread-safe: panggil dari satu coroutine.
+ */
+class CoachEngine(private val timings: ObjectiveTimings = ObjectiveTimings()) {
+
+    private data class Kill(val atMs: Long, val ally: Int, val enemy: Int)
+
+    // Jam pertandingan: nilai terakhir yang terbaca + waktu nyata yang berlalu sejak itu.
+    private var clockBase: Int? = null
+    private var clockAtMs = 0L
+    private var suspectOffsetMs: Long? = null
+
+    private var allyKills: Int? = null
+    private var enemyKills: Int? = null
+    private var suspectScore: Pair<Int, Int>? = null
+    private val scoreKills = ArrayDeque<Kill>()
+    private val textKills = ArrayDeque<Kill>()
+
+    /** Kapan kejadian mulai terlihat, dan kapan terakhir masih terlihat (banner bisa tampil beberapa frame). */
+    private val eventStart = mutableMapOf<GameEvent, Long>()
+    private val eventSeen = mutableMapOf<GameEvent, Long>()
+
+    private var turtleNext: Int? = timings.turtleFirst
+    private var lordNext: Int = timings.lordFirst
+
+    fun reset() {
+        clockBase = null
+        suspectOffsetMs = null
+        allyKills = null
+        enemyKills = null
+        suspectScore = null
+        scoreKills.clear()
+        textKills.clear()
+        eventStart.clear()
+        eventSeen.clear()
+        turtleNext = timings.turtleFirst
+        lordNext = timings.lordFirst
+    }
+
+    fun update(reading: HudReading, nowMs: Long): CoachResult {
+        if (GameEvent.MATCH_END in reading.events) {
+            reset()
+            return CoachResult(
+                Advice(AdviceType.WAITING, "Pertandingan selesai", "Menunggu pertandingan berikutnya"),
+                null, null, null, null,
+            )
+        }
+        reading.clockSeconds?.let { syncClock(it, nowMs) }
+        val clock = currentClock(nowMs)
+
+        if (clock != null) {
+            updateScore(reading, nowMs)
+            reading.events.forEach { registerEvent(it, nowMs, clock) }
+        }
+        trimKills(nowMs)
+
+        return CoachResult(
+            advice = if (clock == null) waiting() else decide(clock, nowMs),
+            clockSeconds = clock,
+            allyKills = allyKills,
+            enemyKills = enemyKills,
+            nextObjective = clock?.let(::objectiveLabel),
+        )
+    }
+
+    // ---------------------------------------------------------------- pembacaan
+
+    private fun currentClock(nowMs: Long): Int? {
+        val base = clockBase ?: return null
+        val elapsed = nowMs - clockAtMs
+        if (elapsed > CLOCK_STALE_MS) return null
+        return base + (elapsed / 1000).toInt()
+    }
+
+    private fun syncClock(seconds: Int, nowMs: Long) {
+        if (seconds > MAX_MATCH_SECONDS) return
+        val base = clockBase
+        if (base == null) {
+            acceptClock(seconds, nowMs)
+            return
+        }
+        val predicted = base + ((nowMs - clockAtMs) / 1000).toInt()
+        if (abs(seconds - predicted) <= CLOCK_TOLERANCE_S) {
+            acceptClock(seconds, nowMs)
+            return
+        }
+        // Lompatan jam: bisa salah baca, bisa pertandingan baru. Terima bila dua bacaan sepakat.
+        val offset = nowMs - seconds * 1000L
+        val previous = suspectOffsetMs
+        if (previous != null && abs(previous - offset) <= CLOCK_TOLERANCE_S * 1000L) {
+            if (seconds < predicted - 30) reset()
+            acceptClock(seconds, nowMs)
+        } else {
+            suspectOffsetMs = offset
+        }
+    }
+
+    private fun acceptClock(seconds: Int, nowMs: Long) {
+        clockBase = seconds
+        clockAtMs = nowMs
+        suspectOffsetMs = null
+    }
+
+    private fun updateScore(reading: HudReading, nowMs: Long) {
+        val ally = reading.allyKills ?: return
+        val enemy = reading.enemyKills ?: return
+        val oldAlly = allyKills
+        val oldEnemy = enemyKills
+        if (oldAlly == null || oldEnemy == null) {
+            // Skor awal harus terbaca sama dua kali.
+            if (suspectScore == ally to enemy) {
+                allyKills = ally
+                enemyKills = enemy
+                suspectScore = null
+            } else {
+                suspectScore = ally to enemy
+            }
+            return
+        }
+        val dAlly = ally - oldAlly
+        val dEnemy = enemy - oldEnemy
+        if (dAlly in 0..5 && dEnemy in 0..5) {
+            if (dAlly + dEnemy > 0) scoreKills.addLast(Kill(nowMs, dAlly, dEnemy))
+            allyKills = ally
+            enemyKills = enemy
+            suspectScore = null
+        } else if (suspectScore == ally to enemy) {
+            allyKills = ally // koreksi dari salah baca sebelumnya, bukan kill baru
+            enemyKills = enemy
+            suspectScore = null
+        } else {
+            suspectScore = ally to enemy
+        }
+    }
+
+    private fun registerEvent(event: GameEvent, nowMs: Long, clock: Int) {
+        val last = eventSeen[event]
+        eventSeen[event] = nowMs
+        if (last != null && nowMs - last < SAME_BANNER_MS) return // banner yang sama masih tampil
+        eventStart[event] = nowMs
+        when (event) {
+            GameEvent.ALLY_SLAIN, GameEvent.PLAYER_DEAD -> textKills.addLast(Kill(nowMs, 0, 1))
+            GameEvent.ENEMY_SLAIN -> textKills.addLast(Kill(nowMs, 1, 0))
+            GameEvent.TURTLE_SLAIN ->
+                turtleNext = (clock + timings.turtleRespawn).takeIf { it < timings.lordFirst }
+            GameEvent.LORD_SLAIN ->
+                lordNext = clock + if (clock >= timings.lordLateFrom) timings.lordLateRespawn else timings.lordRespawn
+            else -> Unit
+        }
+    }
+
+    private fun trimKills(nowMs: Long) {
+        for (queue in listOf(scoreKills, textKills)) {
+            while (queue.isNotEmpty() && nowMs - queue.first().atMs > FIGHT_WINDOW_MS) queue.removeFirst()
+        }
+    }
+
+    private fun recent(event: GameEvent, nowMs: Long, withinMs: Long): Boolean =
+        eventStart[event]?.let { nowMs - it <= withinMs } == true
+
+    // ---------------------------------------------------------------- keputusan
+
+    private fun waiting() = Advice(
+        AdviceType.WAITING,
+        "Menunggu pertandingan",
+        "Jam pertandingan belum terbaca",
+    )
+
+    /** Urutan = prioritas: bahaya dulu, lalu peluang, lalu objektif, terakhir farming. */
+    private fun decide(clock: Int, nowMs: Long): Advice {
+        // Skor dan teks melaporkan kill yang sama, jadi ambil yang terbesar, jangan dijumlah.
+        val allyRecent = maxOf(scoreKills.sumOf { it.ally }, textKills.sumOf { it.ally })
+        val enemyRecent = maxOf(scoreKills.sumOf { it.enemy }, textKills.sumOf { it.enemy })
+        val momentum = allyRecent - enemyRecent
+        val lordUp = clock >= lordNext
+        val turtleUp = turtleNext?.let { clock >= it && clock < timings.lordFirst } == true
+
+        if (recent(GameEvent.BASE_UNDER_ATTACK, nowMs, 12_000)) {
+            return Advice(AdviceType.DEFEND, "Pulang, pertahankan base!", "Base atau turret sedang diserang")
+        }
+        if (recent(GameEvent.PLAYER_DEAD, nowMs, 10_000)) {
+            return Advice(AdviceType.RETREAT, "Jangan maju sendirian", "Kamu baru gugur, tunggu tim berkumpul")
+        }
+        if (recent(GameEvent.PING_RETREAT, nowMs, 8_000)) {
+            return Advice(AdviceType.RETREAT, "Mundur sekarang", "Tim memberi tanda mundur")
+        }
+        if (momentum <= -2) {
+            return if (clock >= LATE_GAME) {
+                Advice(AdviceType.DEFEND, "Mundur, jaga turret!", "Kalah jumlah: $enemyRecent teman gugur")
+            } else {
+                Advice(AdviceType.RETREAT, "Mundur, jangan war!", "Kalah jumlah: $enemyRecent teman gugur")
+            }
+        }
+        if (recent(GameEvent.OWN_TURRET_LOST, nowMs, 15_000)) {
+            return Advice(AdviceType.DEFEND, "Jaga turret berikutnya", "Turret tim baru saja hancur")
+        }
+        if (momentum >= 2) {
+            val reason = "Unggul jumlah: $allyRecent musuh gugur"
+            return when {
+                lordUp -> Advice(AdviceType.OBJECTIVE, "Ambil Lord sekarang!", reason)
+                turtleUp -> Advice(AdviceType.OBJECTIVE, "Ambil Turtle sekarang!", reason)
+                else -> Advice(AdviceType.WAR, "Gabung tim, tekan musuh!", reason)
+            }
+        }
+        if (momentum == -1) {
+            return Advice(AdviceType.RETREAT, "Main aman, tunggu tim", "Satu teman baru gugur")
+        }
+        if (recent(GameEvent.PING_ATTACK, nowMs, 8_000)) {
+            return Advice(AdviceType.WAR, "Ikut war jika HP cukup", "Tim memberi tanda menyerang")
+        }
+        objectiveAdvice(clock, nowMs)?.let { return it }
+        if (recent(GameEvent.ENEMY_TURRET_DESTROYED, nowMs, 12_000)) {
+            return Advice(AdviceType.OBJECTIVE, "Lanjut tekan turret", "Turret musuh baru hancur")
+        }
+        if (momentum == 1) {
+            return Advice(AdviceType.WAR, "Ikut war jika tim dekat", "Satu musuh baru gugur")
+        }
+        return farming(clock)
+    }
+
+    private fun objectiveAdvice(clock: Int, nowMs: Long): Advice? {
+        fun forObjective(name: String, next: Int): Advice? {
+            val left = next - clock
+            return when {
+                left in 1..WARN_BEFORE_S ->
+                    Advice(AdviceType.OBJECTIVE, "Siap ke $name", "Muncul sekitar $left detik lagi")
+                left in -REMIND_AFTER_S..0 ->
+                    Advice(AdviceType.OBJECTIVE, "Rebut $name bersama tim", "$name diperkirakan sudah muncul")
+                else -> null
+            }
+        }
+        if (recent(GameEvent.LORD_SOON, nowMs, 12_000)) {
+            return Advice(AdviceType.OBJECTIVE, "Siap ke Lord", "Lord segera muncul")
+        }
+        if (recent(GameEvent.TURTLE_SOON, nowMs, 12_000)) {
+            return Advice(AdviceType.OBJECTIVE, "Siap ke Turtle", "Turtle segera muncul")
+        }
+        forObjective("Lord", lordNext)?.let { return it }
+        return turtleNext?.takeIf { clock < timings.lordFirst }?.let { forObjective("Turtle", it) }
+    }
+
+    private fun farming(clock: Int): Advice {
+        val tips = when {
+            clock < timings.turtleFirst -> EARLY_TIPS
+            clock < LATE_GAME -> MID_TIPS
+            else -> LATE_TIPS
+        }
+        return tips[(clock / TIP_ROTATE_S) % tips.size]
+    }
+
+    private fun objectiveLabel(clock: Int): String {
+        fun label(name: String, next: Int) =
+            if (clock >= next) "$name: ada" else "$name ${formatClock(next - clock)}"
+        val turtle = turtleNext
+        return if (turtle != null && clock < timings.lordFirst) label("Turtle", turtle) else label("Lord", lordNext)
+    }
+
+    private companion object {
+        const val CLOCK_STALE_MS = 45_000L
+        const val CLOCK_TOLERANCE_S = 5
+        const val MAX_MATCH_SECONDS = 60 * 60
+        const val SAME_BANNER_MS = 7_000L
+        const val FIGHT_WINDOW_MS = 25_000L
+        const val WARN_BEFORE_S = 35
+        const val REMIND_AFTER_S = 20
+        const val LATE_GAME = 12 * 60
+        const val TIP_ROTATE_S = 20
+
+        val EARLY_TIPS = listOf(
+            Advice(AdviceType.FARMING, "Bersihkan minion", "Awal game: kejar gold dan level"),
+            Advice(AdviceType.FARMING, "Ambil jungle terdekat", "Awal game: jangan lewatkan buff"),
+        )
+        val MID_TIPS = listOf(
+            Advice(AdviceType.FARMING, "Bersihkan minion lane", "Situasi tenang, tambah gold"),
+            Advice(AdviceType.FARMING, "Ambil jungle, lihat minimap", "Situasi tenang, tambah gold"),
+            Advice(AdviceType.OBJECTIVE, "Cicil turret bila aman", "Dorong minion dulu ke turret musuh"),
+        )
+        val LATE_TIPS = listOf(
+            Advice(AdviceType.FARMING, "Bersihkan minion bersama tim", "Akhir game: jangan jalan sendiri"),
+            Advice(AdviceType.DEFEND, "Jaga lane dekat base", "Akhir game: satu lane jebol bisa kalah"),
+            Advice(AdviceType.OBJECTIVE, "Dorong lane lalu cek Lord", "Akhir game: Lord menentukan"),
+        )
+    }
+}
+//// app/src/test/java/com/mlcoach/offline/coach/CoachEngineTest.kt
+package com.mlcoach.offline.coach
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class CoachEngineTest {
+
+    private val engine = CoachEngine()
+
+    private fun line(text: String, x: Float = 0.5f, y: Float = 0.3f) =
+        OcrLine(text, x - 0.02f, y - 0.02f, x + 0.02f, y + 0.02f)
+
+    private fun hud(clock: String, ally: Int, enemy: Int, vararg banners: String) =
+        listOf(line(clock, 0.5f, 0.05f), line("$ally", 0.42f, 0.05f), line("$enemy", 0.58f, 0.05f)) +
+            banners.map { line(it) }
+
+    private fun step(atSeconds: Int, lines: List<OcrLine>) =
+        engine.update(HudParser.parse(lines), atSeconds * 1000L)
+
+    /** Jalankan pertandingan tenang mulai menit tertentu sampai skor 0-0 terkonfirmasi. */
+    private fun warmUp(clock: Int) {
+        step(clock, hud(formatClock(clock), 0, 0))
+        step(clock + 4, hud(formatClock(clock + 4), 0, 0))
+    }
+
+    @Test fun `tanpa jam pertandingan aplikasi menunggu`() {
+        assertEquals(AdviceType.WAITING, step(0, listOf(line("Mulai"))).advice.type)
+    }
+
+    @Test fun `jam dan skor terbaca`() {
+        val r = HudParser.parse(hud("08:12", 5, 3))
+        assertEquals(492, r.clockSeconds)
+        assertEquals(5, r.allyKills)
+        assertEquals(3, r.enemyKills)
+    }
+
+    @Test fun `jam dan skor dalam satu baris serta huruf O`() {
+        val r = HudParser.parse(listOf(line("12 1O:O5 7", 0.5f, 0.05f)))
+        assertEquals(605, r.clockSeconds)
+        assertEquals(12, r.allyKills)
+        assertEquals(7, r.enemyKills)
+    }
+
+    @Test fun `jam di minimap diabaikan`() {
+        assertNull(HudParser.parse(listOf(line("1:20", 0.1f, 0.1f))).clockSeconds)
+    }
+
+    @Test fun `situasi tenang menyarankan farming`() {
+        warmUp(40)
+        assertEquals(AdviceType.FARMING, step(48, hud("0:48", 0, 0)).advice.type)
+    }
+
+    @Test fun `unggul dua kill menyarankan war`() {
+        warmUp(180)
+        // Turtle pertama sudah diambil supaya tidak ada objektif aktif.
+        step(188, hud("3:08", 0, 0, "Turtle has been slain"))
+        assertEquals(AdviceType.WAR, step(192, hud("3:12", 2, 0)).advice.type)
+    }
+
+    @Test fun `unggul saat lord ada menyarankan lord`() {
+        warmUp(540)
+        val advice = step(548, hud("9:08", 2, 0)).advice
+        assertEquals(AdviceType.OBJECTIVE, advice.type)
+        assertEquals("Ambil Lord sekarang!", advice.headline)
+    }
+
+    @Test fun `kalah jumlah menyarankan mundur`() {
+        warmUp(200)
+        assertEquals(AdviceType.RETREAT, step(208, hud("3:28", 0, 2)).advice.type)
+    }
+
+    @Test fun `skor dan teks yang sama tidak dihitung dua kali`() {
+        warmUp(200)
+        val advice = step(208, hud("3:28", 0, 1, "An ally has been slain")).advice
+        assertEquals("Main aman, tunggu tim", advice.headline)
+    }
+
+    @Test fun `base diserang selalu diutamakan`() {
+        warmUp(700)
+        val r = step(708, hud("11:48", 3, 0, "Our base is under attack!"))
+        assertEquals(AdviceType.DEFEND, r.advice.type)
+    }
+
+    @Test fun `peringatan turtle dan lord`() {
+        warmUp(90)
+        assertEquals("Siap ke Turtle", step(98, hud("1:38", 0, 0)).advice.headline)
+        engine.reset()
+        warmUp(450)
+        assertEquals("Siap ke Lord", step(458, hud("7:38", 0, 0)).advice.headline)
+    }
+
+    @Test fun `lord terbunuh memundurkan jadwal`() {
+        warmUp(600)
+        val r = step(608, hud("10:08", 0, 0, "Lord has been slain"))
+        assertEquals("Lord 3:00", r.nextObjective)
+    }
+
+    @Test fun `satu salah baca jam tidak merusak waktu`() {
+        warmUp(300)
+        assertEquals(308, step(308, hud("55:08", 0, 0)).clockSeconds)
+        assertEquals(312, step(312, hud("5:12", 0, 0)).clockSeconds)
+    }
+
+    @Test fun `pertandingan baru mereset skor`() {
+        warmUp(900)
+        engine.update(HudParser.parse(hud("0:20", 0, 0)), 1_000_000)
+        val r = engine.update(HudParser.parse(hud("0:24", 0, 0)), 1_004_000)
+        assertEquals(24, r.clockSeconds)
+        assertEquals("Turtle 1:36", r.nextObjective)
+    }
+
+    @Test fun `teks pengumuman dikenali`() {
+        val cases = mapOf(
+            "You have been slain" to GameEvent.PLAYER_DEAD,
+            "You have slain an enemy" to GameEvent.ENEMY_SLAIN,
+            "An enemy has been slain" to GameEvent.ENEMY_SLAIN,
+            "An ally has been slain" to GameEvent.ALLY_SLAIN,
+            "Your turret has been destroyed" to GameEvent.OWN_TURRET_LOST,
+            "Enemy turret destroyed" to GameEvent.ENEMY_TURRET_DESTROYED,
+            "Turtie has been slain" to GameEvent.TURTLE_SLAIN,
+            "Lord akan segera muncul" to GameEvent.LORD_SOON,
+            "Turret kita diserang" to GameEvent.BASE_UNDER_ATTACK,
+            "Initiate retreat!" to GameEvent.PING_RETREAT,
+            "VICTORY" to GameEvent.MATCH_END,
+        )
+        cases.forEach { (text, event) -> assertEquals(text, event, HudParser.eventOf(text)) }
+        assertNull(HudParser.eventOf("Halo semua"))
+    }
+}
+//// END
