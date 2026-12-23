@@ -17,12 +17,16 @@ jobs:
 
       - name: Terapkan perubahan di folder bundle
         run: |
-          if ls bundle/*.patch >/dev/null 2>&1; then
-            for p in bundle/*.patch; do git apply --recount --ignore-whitespace "$p"; done
+          if [ -d bundle ]; then
+            cat bundle/*.txt | awk '/^\/\/\/\/ /{f=substr($0,6); if(f=="END"){f="";next} d=f; if(sub(/\/[^\/]*$/,"",d)) system("mkdir -p " d); printf "" > f; next} f!=""{print > f}'
+            if ls bundle/*.patch >/dev/null 2>&1; then
+              for p in bundle/*.patch; do git apply --recount --ignore-whitespace "$p"; done
+            fi
+            rm -rf bundle
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git rm -rqf bundle
-            git commit -qam "Terapkan perubahan kode"
+            git add -A
+            git commit -qm "Terapkan perubahan kode"
             git push -q
           fi
 
@@ -43,6 +47,7 @@ jobs:
       - name: Build versi emulator dengan layar game tiruan
         run: |
           mkdir -p app/src/debug/java/com/mlcoach/offline
+          cp uji/FakeGame.kt app/src/debug/java/com/mlcoach/offline/
           cat > app/src/debug/AndroidManifest.xml <<'X'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <application>
@@ -51,35 +56,6 @@ jobs:
               </application>
           </manifest>
           X
-          cat > app/src/debug/java/com/mlcoach/offline/FakeGame.kt <<'K'
-          package com.mlcoach.offline
-          import android.app.Activity
-          import android.graphics.Canvas
-          import android.graphics.Color
-          import android.graphics.Paint
-          import android.os.Bundle
-          import android.os.SystemClock
-          import android.view.View
-          class FakeGame : Activity() {
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  val mulai = SystemClock.elapsedRealtime()
-                  setContentView(object : View(this) {
-                      val cat = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER }
-                      override fun onDraw(c: Canvas) {
-                          c.drawColor(Color.rgb(30, 70, 45))
-                          val t = ((SystemClock.elapsedRealtime() - mulai) / 1000).toInt()
-                          val jam = 80 + t
-                          cat.textSize = height * 0.045f
-                          c.drawText("%d:%02d".format(jam / 60, jam % 60), width * 0.5f, height * 0.09f, cat)
-                          c.drawText(if (t < 45) "5" else "7", width * 0.43f, height * 0.09f, cat)
-                          c.drawText(if (t < 85) "3" else "7", width * 0.57f, height * 0.09f, cat)
-                          postInvalidateDelayed(500)
-                      }
-                  })
-              }
-          }
-          K
           sed -i 's/"arm64-v8a", "armeabi-v7a"/"x86_64"/' app/build.gradle.kts
           gradle assembleDebug -q
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -112,32 +88,33 @@ jobs:
           sleep 8
           adb shell settings put global hide_error_dialogs 1
           sleep 20
-          python3 /tmp/tap.py "Close app" "ML LIVE COACH"
+          python3 /tmp/tap.py "Close app" "AI COACH"
           sleep 3
           python3 /tmp/tap.py Jungler
-          sleep 1; foto 1-role
-          adb shell input swipe 540 1900 540 700 600
-          sleep 2
-          python3 /tmp/tap.py "Banyak heal"
-          python3 /tmp/tap.py "Banyak tank"
-          sleep 1; foto 2-item
-          adb shell input swipe 540 1900 540 900 600
-          sleep 2; foto 3-item-bawah
-          adb shell input swipe 540 500 540 2200 200
-          adb shell input swipe 540 500 540 2200 200
-          sleep 2
+          sleep 1
           python3 /tmp/tap.py START
           sleep 3
           python3 /tmp/tap.py Start
           sleep 4; PID1=$(adb shell pidof $P)
           adb shell am start -n $P/.FakeGame
-          sleep 24; foto 4-turtle
-          sleep 38; foto 5-unggul
-          sleep 40; foto 6-kalah
+          sleep 22; foto 1-rotasi
+          sleep 22; foto 2-hp-rendah
+          sleep 30; foto 3-papan
+          sleep 22; foto 4-kalah-jumlah
+          sleep 45
           adb shell am start -n $P/.MainActivity
-          sleep 5
-          python3 /tmp/tap.py MINIMIZE
-          sleep 6; foto 7-kecil
+          sleep 4; foto 5-kembali
+          adb shell input swipe 540 1900 540 300 300
+          adb shell input swipe 540 1900 540 300 300
+          sleep 2; foto 6-terdeteksi
+          adb shell input swipe 540 500 540 2200 200
+          adb shell input swipe 540 500 540 2200 200
+          adb shell input swipe 540 500 540 2200 200
+          sleep 2
+          python3 /tmp/tap.py STOP
+          sleep 5; foto 7-evaluasi
+          adb shell input swipe 540 1900 540 900 400
+          sleep 2; foto 8-evaluasi-bawah
           PID2=$(adb shell pidof $P)
           adb logcat -d -b main,system,crash > /tmp/hasil/logcat.txt
           echo "pid $PID1 -> $PID2"
@@ -169,5 +146,5 @@ jobs:
           if grep -q "tidak ketemu" /tmp/hasil/langkah.txt; then echo "Skenario uji tidak lengkap"; exit 1; fi
           gh release create "build-${{ github.run_number }}" /tmp/ML-Live-Coach.apk \
             --target "$(git rev-parse HEAD)" \
-            --title "ML Live Coach Offline #${{ github.run_number }}" \
+            --title "AI Coach ML #${{ github.run_number }}" \
             --notes "Unduh ML-Live-Coach.apk lalu pasang di HP Android."
