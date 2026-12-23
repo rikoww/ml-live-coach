@@ -1,0 +1,190 @@
+//// app/src/test/java/com/mlcoach/offline/vision/GameVisionTest.kt
+package com.mlcoach.offline.vision
+
+import kotlin.math.hypot
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Test
+
+class GameVisionTest {
+
+    private fun frame(vararg rings: Triple<Float, Float, Int>): Frame {
+        val w = 1600
+        val h = 720
+        val px = IntArray(w * h) { 0xFF284632.toInt() }
+        for ((mx, my, color) in rings) {
+            val cx = 70 + mx * 228
+            val cy = my * 228
+            for (y in 0 until 240) for (x in 40 until 330) {
+                if (hypot(x - cx, y - cy) in 11f..14f) px[y * w + x] = color
+            }
+        }
+        return Frame(w, h, px)
+    }
+
+    private val self = 0xFF5FFE8A.toInt()
+    private val ally = 0xFF5ED0FE.toInt()
+    private val enemy = 0xFFFD4281.toInt()
+
+    @Test fun `ikon berdempetan tidak menambah musuh`() {
+        val r = GameVision.read(
+            frame(
+                Triple(0.25f, 0.70f, self), Triple(0.10f, 0.45f, ally),
+                Triple(0.35f, 0.62f, enemy), Triple(0.30f, 0.55f, enemy), Triple(0.38f, 0.75f, enemy),
+            ),
+        )!!
+        assertNotNull(r.self)
+        assertEquals(1, r.allies.size)
+        assertEquals(3, r.enemies.size)
+    }
+
+    @Test fun `minimap kosong tidak menghasilkan hero`() {
+        val r = GameVision.read(frame())!!
+        assertEquals(null, r.self)
+        assertEquals(0, r.allies.size + r.enemies.size)
+        assertEquals(null, r.hp)
+    }
+}
+//// bundle/v2c.patch
+diff --git a/app/src/main/java/com/mlcoach/offline/coach/CoachEngine.kt b/app/src/main/java/com/mlcoach/offline/coach/CoachEngine.kt
+--- a/app/src/main/java/com/mlcoach/offline/coach/CoachEngine.kt
++++ b/app/src/main/java/com/mlcoach/offline/coach/CoachEngine.kt
+@@ -73,2 +73,4 @@
+ 
++    fun labelAt(clock: Int): String = objectiveLabel(clock)
++
+     fun nextObjective(clock: Int): Objective? {
+diff --git a/app/src/main/java/com/mlcoach/offline/coach/LiveCoach.kt b/app/src/main/java/com/mlcoach/offline/coach/LiveCoach.kt
+--- a/app/src/main/java/com/mlcoach/offline/coach/LiveCoach.kt
++++ b/app/src/main/java/com/mlcoach/offline/coach/LiveCoach.kt
+@@ -23,2 +23,3 @@
+     private var clockSeenAtMs = 0L
++    private var latestMs = 0L
+ 
+@@ -55,5 +56,5 @@
+         lastText = result
+-        if (after != null) log.text(after, reading, result, board, ownHero, vision, nowMs)
++        if (after != null) log.text(after, reading, result, board, ownHero, nowMs)
+         // OCR selesai lebih lambat dari pembacaan gambar, jadi saran dipilih untuk waktu terbaru.
+-        return choose(maxOf(nowMs, visionAtMs))
++        return choose(nowMs)
+     }
+@@ -65,3 +66,6 @@
+             if (enemySeenAtMs == 0L || reading.enemies.isNotEmpty()) enemySeenAtMs = nowMs
+-            if (engine.clockAt(nowMs) != null) log.vision(reading, nowMs)
++            engine.clockAt(nowMs)?.let { clock ->
++                log.vision(reading, nowMs)
++                log.objective(clock, engine.nextObjective(clock), reading.self)
++            }
+         }
+@@ -81,5 +85,7 @@
+ 
+-    private fun choose(nowMs: Long): CoachResult {
++    private fun choose(atMs: Long): CoachResult {
++        val nowMs = maxOf(atMs, latestMs)
++        latestMs = nowMs
+         val clock = engine.clockAt(nowMs)
+-        val base = lastText?.copy(clockSeconds = clock) ?: CoachResult(
++        val base = lastText?.copy(clockSeconds = clock, nextObjective = clock?.let(engine::labelAt)) ?: CoachResult(
+             Advice(AdviceType.WAITING, "Menunggu pertandingan", "Jam pertandingan belum terbaca"), null, null, null, null,
+@@ -266,3 +272,3 @@
+ 
+-    fun text(clock: Int, reading: HudReading, result: CoachResult, board: Scoreboard?, hero: String?, v: VisionReading?, nowMs: Long) {
++    fun text(clock: Int, reading: HudReading, result: CoachResult, board: Scoreboard?, hero: String?, nowMs: Long) {
+         if (firstClock == null) firstClock = clock
+@@ -283,10 +289,2 @@
+         }
+-        val objective = result.objective
+-        if (objective != null && objective.confirmed && objective.pit != null && objective.inSeconds in 0..6 && clock - lastObjectiveClock > 60) {
+-            v?.self?.let { self ->
+-                lastObjectiveClock = clock
+-                objectives++
+-                if (self.distanceTo(objective.pit) < 0.32f) objectivesAttended++
+-            }
+-        }
+         if (board != null && hero != null && board.allyGold.size >= 4) {
+@@ -298,2 +296,11 @@
+ 
++    /** Dicatat sekali per kemunculan, saat hitung mundur dari minimap hampir habis. */
++    fun objective(clock: Int, objective: Objective?, self: MapPoint?) {
++        val pit = objective?.pit ?: return
++        if (self == null || objective.inSeconds !in 0..6 || clock - lastObjectiveClock <= 60) return
++        lastObjectiveClock = clock
++        objectives++
++        if (self.distanceTo(pit) < 0.32f) objectivesAttended++
++    }
++
+     private var lastTextDeath = 0L
+diff --git a/app/src/main/java/com/mlcoach/offline/coach/Scoreboard.kt b/app/src/main/java/com/mlcoach/offline/coach/Scoreboard.kt
+--- a/app/src/main/java/com/mlcoach/offline/coach/Scoreboard.kt
++++ b/app/src/main/java/com/mlcoach/offline/coach/Scoreboard.kt
+@@ -72,3 +72,4 @@
+         val right = names.filter { it.second.right in 0.77f..0.83f }.distinctBy { it.first }.sortedBy { it.second.centerY }
+-        if (left.size < 3 || right.size < 3) return null
++        // Satu sisi boleh tertutup panel; yang tidak terbaca tetap kosong.
++        if (left.size < 3 && right.size < 3) return null
+ 
+diff --git a/app/src/main/java/com/mlcoach/offline/vision/GameVision.kt b/app/src/main/java/com/mlcoach/offline/vision/GameVision.kt
+--- a/app/src/main/java/com/mlcoach/offline/vision/GameVision.kt
++++ b/app/src/main/java/com/mlcoach/offline/vision/GameVision.kt
+@@ -123,2 +123,5 @@
+         val centers = mutableListOf<Pair<Int, Int>>()
++        // Piksel yang sudah menjadi milik satu ikon tidak boleh dihitung lagi untuk ikon lain,
++        // supaya beberapa hero yang berdempetan tidak menghasilkan musuh tambahan.
++        val claimed = BooleanArray(w * (bottom + 1))
+         for (index in votes.indices.filter { votes[it] >= 8 }.sortedByDescending { votes[it] }) {
+@@ -127,5 +130,6 @@
+             if (centers.any { hypot((it.first - cx).toFloat(), (it.second - cy).toFloat()) < 11 * s }) continue
+-            val arc = arcCoverage(f, cx, cy, s, match)
++            val arc = arcCoverage(f, cx, cy, s, claimed, left, w, match)
+             if (arc < minArc) continue
+             centers += cx to cy
++            claimRing(cx, cy, s, claimed, left, w)
+             found += MapPoint(
+@@ -140,3 +144,5 @@
+     /** Bagian lingkaran yang warnanya cocok, dengan toleransi radius satu-dua piksel. */
+-    private fun arcCoverage(f: Frame, cx: Int, cy: Int, s: Float, match: (Int) -> Boolean): Float {
++    private fun arcCoverage(
++        f: Frame, cx: Int, cy: Int, s: Float, claimed: BooleanArray, left: Int, w: Int, match: (Int) -> Boolean,
++    ): Float {
+         var hit = 0
+@@ -146,3 +152,5 @@
+                 val y = cy + (r * s * SIN[a]).roundToInt()
+-                if (match(f.at(x, y))) { hit++; break }
++                val index = y * w + x - left
++                val taken = x - left in 0 until w && index in claimed.indices && claimed[index]
++                if (!taken && match(f.at(x, y))) { hit++; break }
+             }
+@@ -152,2 +160,12 @@
+ 
++    private fun claimRing(cx: Int, cy: Int, s: Float, claimed: BooleanArray, left: Int, w: Int) {
++        val outer = (15 * s).roundToInt()
++        for (dy in -outer..outer) for (dx in -outer..outer) {
++            val r = hypot(dx.toFloat(), dy.toFloat())
++            val x = cx + dx - left
++            val index = (cy + dy) * w + x
++            if (r >= 10 * s && r <= 15 * s && x in 0 until w && index in claimed.indices) claimed[index] = true
++        }
++    }
++
+     private val COS = FloatArray(ANGLES) { cos(2 * PI * it / ANGLES).toFloat() }
+diff --git a/app/src/test/java/com/mlcoach/offline/coach/LiveCoachTest.kt b/app/src/test/java/com/mlcoach/offline/coach/LiveCoachTest.kt
+--- a/app/src/test/java/com/mlcoach/offline/coach/LiveCoachTest.kt
++++ b/app/src/test/java/com/mlcoach/offline/coach/LiveCoachTest.kt
+@@ -125,2 +125,15 @@
+ 
++    @Test fun `rotasi ke objektif ikut dinilai dan label mengikuti waktu`() {
++        for (t in 60..126 step 6) text(t, pit = if (t >= 100) 150 - t else null)
++        var label: String? = null
++        for (t in 128..200 step 2) {
++            val r = see(t, 0.9f, MapPoint(0.65f, 0.6f))
++            if (t == 140) label = r.nextObjective
++            if (t % 8 == 0) text(t)
++        }
++        assertEquals("Turtle 0:10", label)
++        coach.finishMatch()
++        assertTrue(coach.report!!.lines.any { "hadir di 1 dari 1" in it })
++    }
++
+     @Test fun `match terlalu singkat tidak dinilai`() {
+//// END
