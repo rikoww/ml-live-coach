@@ -1,0 +1,93 @@
+name: Uji di emulator Android 15
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  uji:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+
+      - name: Build APK untuk emulator
+        run: |
+          sed -i 's/"arm64-v8a", "armeabi-v7a"/"x86_64"/' app/build.gradle.kts
+          gradle assembleDebug -q
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Tulis skenario
+        run: |
+          mkdir -p /tmp/hasil
+          cat > /tmp/tap.py <<'PY'
+          import re, subprocess, sys, time
+          def ketuk(teks, batas=20):
+              akhir = time.time() + batas
+              while time.time() < akhir:
+                  subprocess.run("adb shell uiautomator dump /sdcard/u.xml", shell=True, capture_output=True)
+                  xml = subprocess.run("adb shell cat /sdcard/u.xml", shell=True, capture_output=True, text=True).stdout
+                  for t in teks:
+                      m = re.search(r'text="%s"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(t), xml, re.I)
+                      if m:
+                          a, b, c, d = map(int, m.groups())
+                          subprocess.run(f"adb shell input tap {(a+c)//2} {(b+d)//2}", shell=True)
+                          print("ketuk", t); return True
+                  time.sleep(1)
+              print("tidak ketemu", teks); return False
+          sys.exit(0 if ketuk(sys.argv[2:], int(sys.argv[1])) else 0)
+          PY
+          cat > /tmp/uji.sh <<'SH'
+          P=com.mlcoach.offline
+          foto() { adb exec-out screencap -p > /tmp/hasil/$1.png; echo "$1 pid=$(adb shell pidof $P)"; }
+          adb logcat -G 16M; adb logcat -c
+          adb install -g app/build/outputs/apk/debug/app-debug.apk
+          adb shell appops set $P SYSTEM_ALERT_WINDOW allow
+          adb shell am start -n $P/.MainActivity
+          sleep 8; foto 1-buka
+          python3 /tmp/tap.py 20 START
+          sleep 3; foto 2-izin
+          python3 /tmp/tap.py 8 "Start" "Share screen" "Next" "Start now"
+          sleep 5; foto 3-mulai
+          adb shell am start -a android.settings.SETTINGS
+          sleep 12; foto 4-potret
+          adb shell cmd window user-rotation lock 1
+          sleep 15; foto 5-lanskap
+          adb shell am start -a android.settings.DATE_SETTINGS
+          sleep 12; foto 6-lanskap2
+          adb shell cmd window user-rotation lock 0
+          sleep 10; foto 7-potret2
+          adb shell am start -n $P/.MainActivity
+          sleep 4; foto 8-kembali
+          adb logcat -d -b main,system,crash > /tmp/hasil/logcat.txt
+          adb shell dumpsys activity exit-info $P > /tmp/hasil/exit-info.txt
+          SH
+
+      - name: Jalankan
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: bash /tmp/uji.sh 2>&1 | tee /tmp/hasil/langkah.txt
+
+      - name: Simpan hasil
+        if: always()
+        run: |
+          cd /tmp/hasil && git init -q -b hasil-uji && git add -A
+          git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm "Hasil uji ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" hasil-uji
