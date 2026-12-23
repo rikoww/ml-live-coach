@@ -24,11 +24,18 @@ import com.mlcoach.offline.CoachStore
 import com.mlcoach.offline.CoachUiState
 import com.mlcoach.offline.MainActivity
 import com.mlcoach.offline.R
-import com.mlcoach.offline.coach.CoachEngine
+import com.mlcoach.offline.coach.CoachResult
 import com.mlcoach.offline.coach.HudParser
+import com.mlcoach.offline.coach.LiveCoach
+import com.mlcoach.offline.coach.MatchReport
+import com.mlcoach.offline.coach.ScoreboardParser
 import com.mlcoach.offline.coach.formatClock
 import com.mlcoach.offline.ocr.OfflineOcr
 import com.mlcoach.offline.ui.FloatingCoach
+import com.mlcoach.offline.vision.Frame
+import com.mlcoach.offline.vision.GameVision
+import com.mlcoach.offline.vision.VisionReading
+import android.graphics.Bitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,7 +50,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Foreground service yang memegang izin MediaProjection:
- * screenshot tiap 3-5 detik -> OCR lokal -> mesin saran -> panel melayang.
+ * minimap dan HP dibaca tiap 1,5 detik, teks tiap 3-5 detik, lalu disimpulkan oleh LiveCoach.
  */
 class CoachService : Service() {
 
@@ -110,6 +117,7 @@ class CoachService : Service() {
                     minimized = it.minimized,
                     intervalSeconds = it.intervalSeconds,
                     profile = it.profile,
+                    report = it.report,
                     advice = CoachUiState.IDLE_ADVICE.copy(reason = "Buka Mobile Legends"),
                 )
             }
@@ -124,14 +132,17 @@ class CoachService : Service() {
     private suspend fun monitor(granted: MediaProjection) {
         val grabber = ScreenGrabber(this, granted)
         val ocr = OfflineOcr()
-        val engine = CoachEngine()
+        val coach = LiveCoach()
+        var lastTextAt = 0L
         var failures = 0
         try {
             while (scope.isActive) {
                 val started = SystemClock.elapsedRealtime()
                 if (!CoachStore.appVisible) {
                     try {
-                        analyzeOnce(grabber, ocr, engine, started)
+                        val textDue = started - lastTextAt >= CoachStore.state.value.intervalSeconds * 1000L
+                        if (textDue) lastTextAt = started
+                        analyzeOnce(grabber, ocr, coach, started, textDue)
                         failures = 0
                     } catch (e: CancellationException) {
                         throw e
@@ -143,24 +154,50 @@ class CoachService : Service() {
                     }
                 }
                 val elapsed = SystemClock.elapsedRealtime() - started
-                delay((CoachStore.state.value.intervalSeconds * 1000L - elapsed).coerceAtLeast(500L))
+                delay((VISION_INTERVAL_MS - elapsed).coerceAtLeast(400L))
             }
         } finally {
             grabber.release()
             ocr.close()
+            // STOP di tengah match tetap menghasilkan evaluasi dari data yang sudah terekam.
+            coach.finishMatch()
+            saveReport(coach.report)
         }
     }
 
-    private suspend fun analyzeOnce(grabber: ScreenGrabber, ocr: OfflineOcr, engine: CoachEngine, now: Long) {
+    private suspend fun analyzeOnce(grabber: ScreenGrabber, ocr: OfflineOcr, coach: LiveCoach, now: Long, readText: Boolean) {
         val hidden = withContext(Dispatchers.Main) { panel.bounds() }
-        val frame = grabber.grab(hidden) ?: return
-        val lines = try {
-            ocr.read(frame)
+        val image = grabber.grab(hidden) ?: return
+        try {
+            val frame = image.toFrame()
+            coach.profile = CoachStore.state.value.profile
+            val vision = GameVision.read(frame)
+            var result = coach.onVision(vision, now)
+            var texts: List<String>? = null
+            if (readText) {
+                val text = ocr.read(image)
+                val board = ScoreboardParser.parse(text.lines)
+                val right = ScoreboardParser.parsePit(text.pitRight)
+                val left = ScoreboardParser.parsePit(text.pitLeft)
+                val reading = HudParser.parse(text.lines).copy(
+                    kda = if (board == null) ScoreboardParser.parseKda(text.lines) else null,
+                    pitSeconds = if (board == null) right ?: left else null,
+                    pitIsRight = right != null,
+                )
+                val hero = board?.let { GameVision.highlightedRow(frame, it.allyRows) }
+                result = coach.onText(reading, board, hero, now)
+                texts = text.lines.map { it.text }.distinct()
+            }
+            publish(coach, result, vision, texts, now)
         } finally {
-            frame.recycle()
+            image.recycle()
         }
-        engine.profile = CoachStore.state.value.profile
-        val result = engine.update(HudParser.parse(lines), now)
+    }
+
+    private fun publish(coach: LiveCoach, result: CoachResult, vision: VisionReading?, texts: List<String>?, now: Long) {
+        val report = coach.report
+        if (report != null && report !== CoachStore.state.value.report) saveReport(report)
+        val board = coach.scoreboard
         CoachStore.state.update {
             if (!it.running) return@update it
             it.copy(
@@ -168,12 +205,48 @@ class CoachService : Service() {
                 clock = result.clockSeconds?.let(::formatClock),
                 score = if (result.allyKills != null) "${result.allyKills} - ${result.enemyKills}" else null,
                 nextObjective = result.nextObjective,
-                lastTexts = lines.map { line -> line.text }.distinct(),
+                detected = vision?.describe(),
+                roster = board?.let { b ->
+                    listOfNotNull(
+                        coach.ownHero?.let { hero -> "Hero kamu: $hero" },
+                        "Tim: ${b.allies.joinToString()}",
+                        "Musuh: ${b.enemies.joinToString()}",
+                        coach.detectedThreats.takeIf { t -> t.isNotEmpty() }?.let { t -> "Ciri musuh: ${t.joinToString { x -> x.label }}" },
+                    ).joinToString("\n")
+                } ?: it.roster,
+                lastTexts = texts ?: it.lastTexts,
                 framesAnalyzed = it.framesAnalyzed + 1,
                 lastDurationMs = SystemClock.elapsedRealtime() - now,
                 message = null,
             )
         }
+    }
+
+    private fun VisionReading.describe(): String = listOf(
+        "HP ${hp?.let { "${(it * 100).toInt()}%" } ?: "tidak terbaca"}",
+        "mana ${mana?.let { "${(it * 100).toInt()}%" } ?: "tidak terbaca"}",
+        if (self != null) "posisimu terbaca" else "posisimu tidak terbaca",
+        "${allies.size} teman",
+        "${enemies.size} musuh di minimap",
+    ).joinToString(", ")
+
+    private fun saveReport(report: MatchReport?) {
+        if (report == null) return
+        CoachStore.state.update { it.copy(report = report) }
+        getSharedPreferences("report", MODE_PRIVATE).edit()
+            .putInt("score", report.score ?: -1)
+            .putString("lines", report.lines.joinToString("\n"))
+            .putString("training", report.training.joinToString("\n"))
+            .apply()
+    }
+
+    private var pixels = IntArray(0)
+
+    /** Buffer dipakai ulang supaya tidak ada alokasi besar tiap 1,5 detik. */
+    private fun Bitmap.toFrame(): Frame {
+        if (pixels.size != width * height) pixels = IntArray(width * height)
+        getPixels(pixels, 0, width, 0, 0, width, height)
+        return Frame(width, height, pixels)
     }
 
     private fun stopCapture() {
@@ -216,7 +289,7 @@ class CoachService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("ML Live Coach aktif")
+            .setContentTitle("AI Coach ML aktif")
             .setContentText("Layar dibaca secara lokal, tidak dikirim ke internet")
             .setContentIntent(open)
             .setOngoing(true)
@@ -230,6 +303,7 @@ class CoachService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val ACTION_START = "com.mlcoach.offline.START"
         private const val ACTION_STOP = "com.mlcoach.offline.STOP"
+        private const val VISION_INTERVAL_MS = 1500L
         private const val EXTRA_CODE = "code"
         private const val EXTRA_DATA = "data"
 

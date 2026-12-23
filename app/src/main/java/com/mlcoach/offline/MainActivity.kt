@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mlcoach.offline.coach.Damage
+import com.mlcoach.offline.coach.MatchReport
 import com.mlcoach.offline.coach.Profile
 import com.mlcoach.offline.coach.Role
 import com.mlcoach.offline.coach.Threat
@@ -58,8 +59,16 @@ class MainActivity : ComponentActivity() {
             damage = Damage.entries.find { it.name == prefs.getString("damage", null) } ?: Damage.PHYSICAL,
             threats = Threat.entries.filter { it.name in names }.toSet(),
         )
+        val saved = getSharedPreferences("report", Context.MODE_PRIVATE)
+        val report = saved.getString("lines", null)?.let { lines ->
+            MatchReport(
+                saved.getInt("score", -1).takeIf { it >= 0 }, lines.lines(), saved.getString("training", "").orEmpty().lines(),
+            )
+        }
         CoachStore.state.update {
-            it.copy(intervalSeconds = prefs.getInt("interval", 4).coerceIn(3, 5), profile = profile)
+            it.copy(
+                intervalSeconds = prefs.getInt("interval", 4).coerceIn(3, 5), profile = profile, report = it.report ?: report,
+            )
         }
 
         setContent {

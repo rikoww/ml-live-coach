@@ -93,10 +93,40 @@ class FloatingPanel(private val context: Context) {
         view.postDelayed({ if (root === view) moveTo(view, params.x, params.y) }, 600)
     }
 
-    private fun moveTo(view: DraggableFrame, x: Int, y: Int) {
+    /**
+     * Minimap, jam, skor, KDA, dan bar HP harus tetap terlihat agar bisa dibaca.
+     * Bila panel menutupinya, geser ke tempat kosong terdekat.
+     */
+    private fun awayFromHud(view: DraggableFrame, x: Int, y: Int, screen: DisplayMetrics, maxX: Int, maxY: Int): Pair<Int, Int> {
+        val w = screen.widthPixels
+        val h = screen.heightPixels
+        if (w < h) return x to y
+        fun px(value: Int) = value * h / 720
+        val zones = listOf(
+            Rect(0, 0, px(318), px(240)),
+            Rect(w / 2 - px(105), 0, w / 2 + px(85), px(42)),
+            Rect(w - px(400), 0, w - px(215), px(48)),
+            Rect(w / 2 - px(130), px(225), w / 2 + px(100), px(300)),
+        )
+        fun free(cx: Int, cy: Int) = cx in 0..maxX && cy in 0..maxY &&
+            zones.none { it.intersects(cx, cy, cx + view.width, cy + view.height) }
+        val cx = x.coerceIn(0, maxX)
+        val cy = y.coerceIn(0, maxY)
+        if (free(cx, cy)) return cx to cy
+        val xs = listOf(cx) + zones.flatMap { listOf(it.left - view.width, it.right) }
+        val ys = listOf(cy) + zones.flatMap { listOf(it.top - view.height, it.bottom) }
+        return xs.flatMap { a -> ys.map { b -> a to b } }
+            .filter { (a, b) -> free(a, b) }
+            .minByOrNull { (a, b) -> abs(a - cx) + abs(b - cy) } ?: (cx to cy)
+    }
+
+    private fun moveTo(view: DraggableFrame, x: Int, y: Int, avoid: Boolean = true) {
         val screen = screenSize()
-        params.x = x.coerceIn(0, (screen.widthPixels - view.width).coerceAtLeast(0))
-        params.y = y.coerceIn(0, (screen.heightPixels - view.height).coerceAtLeast(0))
+        val maxX = (screen.widthPixels - view.width).coerceAtLeast(0)
+        val maxY = (screen.heightPixels - view.height).coerceAtLeast(0)
+        val (px, py) = if (avoid) awayFromHud(view, x, y, screen, maxX, maxY) else x to y
+        params.x = px.coerceIn(0, maxX)
+        params.y = py.coerceIn(0, maxY)
         windowManager.updateViewLayout(view, params)
     }
 
@@ -130,7 +160,9 @@ class FloatingPanel(private val context: Context) {
                     this,
                     startX + (event.rawX - downX).toInt(),
                     startY + (event.rawY - downY).toInt(),
+                    avoid = false,
                 )
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> keepOnScreen()
             }
             return true
         }

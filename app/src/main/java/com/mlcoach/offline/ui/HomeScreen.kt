@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.mlcoach.offline.CoachUiState
 import com.mlcoach.offline.coach.DATA_DATE
 import com.mlcoach.offline.coach.Damage
+import com.mlcoach.offline.coach.MatchReport
 import com.mlcoach.offline.coach.Profile
 import com.mlcoach.offline.coach.Role
 import com.mlcoach.offline.coach.Strategy
@@ -58,8 +59,8 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Column {
-            Text("ML LIVE COACH", color = CoachColors.GoldBright, fontSize = 34.sp, fontWeight = FontWeight.Black)
-            Text("Pelatih offline, semua diproses di HP ini", color = CoachColors.Muted, fontSize = 16.sp)
+            Text("AI COACH", color = CoachColors.GoldBright, fontSize = 34.sp, fontWeight = FontWeight.Black)
+            Text("Pelatih Mobile Legends, semua diproses di HP ini", color = CoachColors.Muted, fontSize = 16.sp)
         }
 
         AdviceCard(state)
@@ -68,7 +69,7 @@ fun HomeScreen(
             Card {
                 Text("Izinkan panel melayang", color = CoachColors.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "Aktifkan \"Tampilkan di atas aplikasi lain\" untuk ML Live Coach. Jika pilihannya " +
+                    "Aktifkan \"Tampilkan di atas aplikasi lain\" untuk AI Coach ML. Jika pilihannya " +
                         "abu-abu, buka Info aplikasi, menu titik tiga, lalu \"Izinkan setelan terbatas\".",
                     color = CoachColors.Muted,
                     fontSize = 16.sp,
@@ -88,6 +89,8 @@ fun HomeScreen(
             SecondaryButton("MINIMIZE", Modifier.weight(1f), state.running, onMinimize)
         }
 
+        state.report?.let { ReportCard(it) }
+
         StrategyCards(state.profile, onProfile)
 
         Card {
@@ -106,6 +109,14 @@ fun HomeScreen(
         }
 
         Card {
+            Text("Yang terdeteksi", color = CoachColors.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(state.detected ?: "Belum ada pembacaan minimap dan HP.", color = CoachColors.Muted, fontSize = 15.sp)
+            Text(
+                state.roster ?: "Buka papan skor saat match supaya hero, item counter, dan gold tim terbaca.",
+                color = CoachColors.Text,
+                fontSize = 15.sp,
+            )
+            Spacer(Modifier.height(12.dp))
             Text("Teks terbaca terakhir", color = CoachColors.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text(
                 if (state.framesAnalyzed == 0) {
@@ -123,11 +134,30 @@ fun HomeScreen(
         }
 
         Text(
-            "Aplikasi ini hanya membaca teks di layar. Tidak ada auto-click, tidak mengendalikan hero, " +
+            "Batasan: skill, cooldown, item musuh, dan musuh di luar pandangan tidak bisa dibaca. " +
+                "Aplikasi hanya membaca layar. Tidak ada auto-click, tidak mengendalikan hero, " +
                 "tidak menyentuh memori atau file game, dan tidak punya izin internet.",
             color = CoachColors.Muted,
             fontSize = 14.sp,
         )
+    }
+}
+
+@Composable
+private fun ReportCard(report: MatchReport) {
+    Card {
+        CardTitle("Evaluasi match terakhir")
+        Text(
+            report.score?.let { "$it / 100" } ?: "Data belum cukup untuk nilai",
+            color = CoachColors.GoldBright,
+            fontSize = if (report.score != null) 34.sp else 20.sp,
+            fontWeight = FontWeight.Black,
+        )
+        Spacer(Modifier.height(8.dp))
+        report.lines.forEach { NameAndReason(it.substringBefore(":"), it.substringAfter(": ")) }
+        Spacer(Modifier.height(6.dp))
+        CardTitle("Latihan berikutnya")
+        report.training.forEach { Text(it, color = CoachColors.Text, fontSize = 15.sp) }
     }
 }
 

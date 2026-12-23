@@ -11,15 +11,39 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
 
+/** @param pitRight angka di pit kanan bawah minimap; @param pitLeft di pit kiri atas. */
+data class ScreenText(val lines: List<OcrLine>, val pitRight: List<String>, val pitLeft: List<String>)
+
 /** ML Kit Text Recognition dengan model Latin yang tertanam di APK; berjalan sepenuhnya di HP. */
 class OfflineOcr {
 
     private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
 
-    suspend fun read(frame: Bitmap): List<OcrLine> {
+    suspend fun read(frame: Bitmap): ScreenText {
+        val lines = readLines(frame)
+        if (frame.width < frame.height) return ScreenText(lines, emptyList(), emptyList())
+        return ScreenText(lines, readPit(frame, 200, 135), readPit(frame, 113, 49))
+    }
+
+    /** Angka hitung mundur hanya setinggi belasan piksel, jadi dipotong dan diperbesar 4x. */
+    private suspend fun readPit(frame: Bitmap, left: Int, top: Int): List<String> {
+        val scale = frame.height / 720f
+        val width = (56 * scale).toInt()
+        val height = (47 * scale).toInt()
+        val crop = Bitmap.createBitmap(frame, (left * scale).toInt(), (top * scale).toInt(), width, height)
+        val zoomed = Bitmap.createScaledBitmap(crop, width * 4, height * 4, true)
+        try {
+            return recognize(zoomed) { it }.map { it.first }
+        } finally {
+            if (zoomed !== crop) zoomed.recycle()
+            crop.recycle()
+        }
+    }
+
+    private suspend fun readLines(frame: Bitmap): List<OcrLine> {
         // Angka jam dan skor kecil di layar 720p, jadi strip atas dibaca lagi dengan perbesaran 2x.
         val hudLeft = (frame.width * 0.25f).toInt()
-        val hudWidth = (frame.width * 0.55f).toInt()
+        val hudWidth = (frame.width * 0.66f).toInt()
         val hudHeight = (frame.height * 0.18f).toInt()
         val hud = Bitmap.createBitmap(frame, hudLeft, 0, hudWidth, hudHeight)
         val hudZoomed = Bitmap.createScaledBitmap(hud, hudWidth * HUD_ZOOM, hudHeight * HUD_ZOOM, true)

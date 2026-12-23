@@ -59,8 +59,8 @@ class CoachEngineTest {
     }
 
     @Test fun `unggul saat lord ada menyarankan lord`() {
-        warmUp(540)
-        val advice = step(548, hud("9:08", 2, 0)).advice
+        warmUp(500)
+        val advice = step(508, hud("8:28", 2, 0)).advice
         assertEquals(AdviceType.OBJECTIVE, advice.type)
         assertEquals("Ambil Lord sekarang!", advice.headline)
     }

@@ -127,7 +127,7 @@ object HudParser {
         return editDistance(word, target) <= 1
     }
 
-    private fun editDistance(a: String, b: String): Int {
+    internal fun editDistance(a: String, b: String): Int {
         var prev = IntArray(b.length + 1) { it }
         for (i in 1..a.length) {
             val cur = IntArray(b.length + 1)

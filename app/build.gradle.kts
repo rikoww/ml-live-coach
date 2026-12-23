@@ -12,8 +12,8 @@ android {
         applicationId = "com.mlcoach.offline"
         minSdk = 29
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.1.0"
+        versionCode = 4
+        versionName = "2.0.0"
 
         // HP fisik saja (ARM). Tambahkan "x86_64" bila ingin memakai emulator.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }

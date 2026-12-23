@@ -2,6 +2,7 @@ package com.mlcoach.offline
 
 import com.mlcoach.offline.coach.Advice
 import com.mlcoach.offline.coach.AdviceType
+import com.mlcoach.offline.coach.MatchReport
 import com.mlcoach.offline.coach.Profile
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -19,6 +20,10 @@ data class CoachUiState(
     val framesAnalyzed: Int = 0,
     val lastDurationMs: Long = 0,
     val message: String? = null,
+    /** Yang terdeteksi saat ini, untuk ditampilkan apa adanya. */
+    val detected: String? = null,
+    val roster: String? = null,
+    val report: MatchReport? = null,
 ) {
     companion object {
         val IDLE_ADVICE = Advice(AdviceType.WAITING, "Siap memantau", "Tekan START lalu buka Mobile Legends")

@@ -1,5 +1,6 @@
 package com.mlcoach.offline.coach
 
+import com.mlcoach.offline.vision.MapPoint
 import kotlin.math.abs
 
 /**
@@ -44,6 +45,11 @@ class CoachEngine(private val timings: ObjectiveTimings = ObjectiveTimings()) {
     private var turtleNext: Int? = timings.turtleFirst
     private var lordNext: Int = timings.lordFirst
 
+    /** Jam kemunculan yang dibaca dari minimap, dan letak pit-nya. */
+    private var confirmedAt: Int? = null
+    private var pit: MapPoint? = null
+    private var suspectPit: Int? = null
+
     fun reset() {
         clockBase = null
         suspectOffsetMs = null
@@ -56,6 +62,31 @@ class CoachEngine(private val timings: ObjectiveTimings = ObjectiveTimings()) {
         eventSeen.clear()
         turtleNext = timings.turtleFirst
         lordNext = timings.lordFirst
+        confirmedAt = null
+        pit = null
+        suspectPit = null
+    }
+
+    fun clockAt(nowMs: Long): Int? = currentClock(nowMs)
+
+    fun adviceAt(nowMs: Long): Advice? = currentClock(nowMs)?.let { decide(it, nowMs) }
+
+    fun nextObjective(clock: Int): Objective? {
+        val turtle = turtleNext
+        val (name, at) = if (turtle != null && clock < timings.lordFirst) "Turtle" to turtle else "Lord" to lordNext
+        val confirmed = confirmedAt == at
+        return Objective(name, at - clock, confirmed, pit.takeIf { confirmed })
+    }
+
+    /** Hitung mundur di minimap lebih akurat dari jadwal. Diterima bila dua bacaan sepakat. */
+    private fun syncPit(seconds: Int, right: Boolean, clock: Int) {
+        val at = clock + seconds
+        val previous = suspectPit
+        suspectPit = at
+        if (previous == null || abs(previous - at) > 4) return
+        if (at < timings.lordFirst - 5) turtleNext = at else { lordNext = at; if (clock >= timings.lordFirst - 120) turtleNext = null }
+        confirmedAt = at
+        pit = if (right) MapPoint(0.70f, 0.69f) else MapPoint(0.31f, 0.31f)
     }
 
     fun update(reading: HudReading, nowMs: Long): CoachResult {
@@ -72,6 +103,7 @@ class CoachEngine(private val timings: ObjectiveTimings = ObjectiveTimings()) {
         if (clock != null) {
             updateScore(reading, nowMs)
             reading.events.forEach { registerEvent(it, nowMs, clock) }
+            reading.pitSeconds?.let { syncPit(it, reading.pitIsRight, clock) }
         }
         trimKills(nowMs)
 
@@ -81,6 +113,7 @@ class CoachEngine(private val timings: ObjectiveTimings = ObjectiveTimings()) {
             allyKills = allyKills,
             enemyKills = enemyKills,
             nextObjective = clock?.let(::objectiveLabel),
+            objective = clock?.let(::nextObjective),
         )
     }
 
@@ -193,8 +226,9 @@ class CoachEngine(private val timings: ObjectiveTimings = ObjectiveTimings()) {
         val allyRecent = maxOf(scoreKills.sumOf { it.ally }, textKills.sumOf { it.ally })
         val enemyRecent = maxOf(scoreKills.sumOf { it.enemy }, textKills.sumOf { it.enemy })
         val momentum = allyRecent - enemyRecent
-        val lordUp = clock >= lordNext
-        val turtleUp = turtleNext?.let { clock >= it && clock < timings.lordFirst } == true
+        // Lama setelah jadwal lewat, status objektif tidak diketahui; jangan diklaim masih ada.
+        val lordUp = clock - lordNext in 0..UP_KNOWN_S
+        val turtleUp = turtleNext?.let { clock - it in 0..UP_KNOWN_S && clock < timings.lordFirst } == true
 
         if (recent(GameEvent.BASE_UNDER_ATTACK, nowMs, 12_000)) {
             return Advice(AdviceType.DEFEND, "Pulang, pertahankan base!", "Base atau turret sedang diserang")
@@ -290,7 +324,7 @@ class CoachEngine(private val timings: ObjectiveTimings = ObjectiveTimings()) {
 
     private fun objectiveLabel(clock: Int): String {
         fun label(name: String, next: Int) =
-            if (clock >= next) "$name: ada" else "$name ${formatClock(next - clock)}"
+            if (clock >= next) "$name: cek map" else "$name ${formatClock(next - clock)}"
         val turtle = turtleNext
         return if (turtle != null && clock < timings.lordFirst) label("Turtle", turtle) else label("Lord", lordNext)
     }
@@ -304,6 +338,7 @@ class CoachEngine(private val timings: ObjectiveTimings = ObjectiveTimings()) {
         const val WARN_BEFORE_S = 35
         const val REMIND_AFTER_S = 20
         const val LATE_GAME = 12 * 60
+        const val UP_KNOWN_S = 60
         const val TIP_ROTATE_S = 20
         const val ROLE_TIP_ROTATE_S = 30
 

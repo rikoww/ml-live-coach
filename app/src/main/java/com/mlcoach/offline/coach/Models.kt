@@ -53,6 +53,12 @@ data class HudReading(
     val allyKills: Int?,
     val enemyKills: Int?,
     val events: Set<GameEvent>,
+    /** Kill, death, assist pemain sendiri. */
+    val kda: Triple<Int, Int, Int>? = null,
+    /** Hitung mundur objektif yang tertulis di minimap. */
+    val pitSeconds: Int? = null,
+    /** True bila hitung mundur ada di pit kanan bawah, false bila kiri atas. */
+    val pitIsRight: Boolean = true,
 )
 
 data class CoachResult(
@@ -62,6 +68,15 @@ data class CoachResult(
     val enemyKills: Int?,
     /** Mis. "Turtle 0:35", atau null bila belum ada jam pertandingan. */
     val nextObjective: String?,
+    val objective: Objective? = null,
+)
+
+/** @param confirmed waktunya dibaca dari minimap, bukan perkiraan jadwal. */
+data class Objective(
+    val name: String,
+    val inSeconds: Int,
+    val confirmed: Boolean,
+    val pit: com.mlcoach.offline.vision.MapPoint?,
 )
 
 fun formatClock(totalSeconds: Int): String =
