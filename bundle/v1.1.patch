@@ -1,0 +1,312 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -14,4 +14,4 @@
+         targetSdk = 35
+-        versionCode = 2
+-        versionName = "1.0.1"
++        versionCode = 3
++        versionName = "1.1.0"
+ 
+diff --git a/app/src/main/java/com/mlcoach/offline/CoachStore.kt b/app/src/main/java/com/mlcoach/offline/CoachStore.kt
+--- a/app/src/main/java/com/mlcoach/offline/CoachStore.kt
++++ b/app/src/main/java/com/mlcoach/offline/CoachStore.kt
+@@ -4,2 +4,3 @@
+ import com.mlcoach.offline.coach.AdviceType
++import com.mlcoach.offline.coach.Profile
+ import kotlinx.coroutines.flow.MutableStateFlow
+@@ -10,2 +11,3 @@
+     val intervalSeconds: Int = 4,
++    val profile: Profile = Profile(),
+     val advice: Advice = IDLE_ADVICE,
+diff --git a/app/src/main/java/com/mlcoach/offline/MainActivity.kt b/app/src/main/java/com/mlcoach/offline/MainActivity.kt
+--- a/app/src/main/java/com/mlcoach/offline/MainActivity.kt
++++ b/app/src/main/java/com/mlcoach/offline/MainActivity.kt
+@@ -21,2 +21,6 @@
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import com.mlcoach.offline.coach.Damage
++import com.mlcoach.offline.coach.Profile
++import com.mlcoach.offline.coach.Role
++import com.mlcoach.offline.coach.Threat
+ import com.mlcoach.offline.service.CoachService
+@@ -50,3 +54,11 @@
+         val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+-        CoachStore.state.update { it.copy(intervalSeconds = prefs.getInt("interval", 4).coerceIn(3, 5)) }
++        val names = prefs.getStringSet("threats", null).orEmpty()
++        val profile = Profile(
++            role = Role.entries.find { it.name == prefs.getString("role", null) },
++            damage = Damage.entries.find { it.name == prefs.getString("damage", null) } ?: Damage.PHYSICAL,
++            threats = Threat.entries.filter { it.name in names }.toSet(),
++        )
++        CoachStore.state.update {
++            it.copy(intervalSeconds = prefs.getInt("interval", 4).coerceIn(3, 5), profile = profile)
++        }
+ 
+@@ -70,2 +82,10 @@
+                     },
++                    onProfile = { picked ->
++                        CoachStore.state.update { it.copy(profile = picked) }
++                        prefs.edit()
++                            .putString("role", picked.role?.name)
++                            .putString("damage", picked.damage.name)
++                            .putStringSet("threats", picked.threats.map { it.name }.toSet())
++                            .apply()
++                    },
+                 )
+diff --git a/app/src/main/java/com/mlcoach/offline/coach/CoachEngine.kt b/app/src/main/java/com/mlcoach/offline/coach/CoachEngine.kt
+--- a/app/src/main/java/com/mlcoach/offline/coach/CoachEngine.kt
++++ b/app/src/main/java/com/mlcoach/offline/coach/CoachEngine.kt
+@@ -23,2 +23,5 @@
+ 
++    /** Pilihan pengguna: role, jenis damage, dan ancaman tim musuh. */
++    var profile = Profile()
++
+     private data class Kill(val atMs: Long, val ally: Int, val enemy: Int)
+@@ -201,2 +204,3 @@
+         }
++        if (recent(GameEvent.PLAYER_DEAD, nowMs, 22_000)) itemAdvice(clock)?.let { return it }
+         if (recent(GameEvent.PING_RETREAT, nowMs, 8_000)) {
+@@ -219,3 +223,3 @@
+                 turtleUp -> Advice(AdviceType.OBJECTIVE, "Ambil Turtle sekarang!", reason)
+-                else -> Advice(AdviceType.WAR, "Gabung tim, tekan musuh!", reason)
++                else -> Advice(AdviceType.WAR, profile.role?.let(Strategy::whenAhead) ?: "Gabung tim, tekan musuh!", reason)
+             }
+@@ -229,2 +233,3 @@
+         objectiveAdvice(clock, nowMs)?.let { return it }
++        profile.role?.let { Strategy.timedAdvice(it, clock) }?.let { return it }
+         if (recent(GameEvent.ENEMY_TURRET_DESTROYED, nowMs, 12_000)) {
+@@ -239,2 +244,5 @@
+     private fun objectiveAdvice(clock: Int, nowMs: Long): Advice? {
++        val role = profile.role
++        fun before(name: String) = role?.let { Strategy.beforeObjective(it, name) } ?: "Siap ke $name"
++        fun during(name: String) = role?.let { Strategy.duringObjective(it, name) } ?: "Rebut $name bersama tim"
+         fun forObjective(name: String, next: Int): Advice? {
+@@ -243,5 +251,5 @@
+                 left in 1..WARN_BEFORE_S ->
+-                    Advice(AdviceType.OBJECTIVE, "Siap ke $name", "Muncul sekitar $left detik lagi")
++                    Advice(AdviceType.OBJECTIVE, before(name), "$name muncul sekitar $left detik lagi")
+                 left in -REMIND_AFTER_S..0 ->
+-                    Advice(AdviceType.OBJECTIVE, "Rebut $name bersama tim", "$name diperkirakan sudah muncul")
++                    Advice(AdviceType.OBJECTIVE, during(name), "$name diperkirakan sudah muncul")
+                 else -> null
+@@ -250,6 +258,6 @@
+         if (recent(GameEvent.LORD_SOON, nowMs, 12_000)) {
+-            return Advice(AdviceType.OBJECTIVE, "Siap ke Lord", "Lord segera muncul")
++            return Advice(AdviceType.OBJECTIVE, before("Lord"), "Lord segera muncul")
+         }
+         if (recent(GameEvent.TURTLE_SOON, nowMs, 12_000)) {
+-            return Advice(AdviceType.OBJECTIVE, "Siap ke Turtle", "Turtle segera muncul")
++            return Advice(AdviceType.OBJECTIVE, before("Turtle"), "Turtle segera muncul")
+         }
+@@ -259,3 +267,17 @@
+ 
++    /** Item counter yang bergantian tiap menit; null bila pengguna belum menandai ancaman. */
++    private fun itemAdvice(clock: Int): Advice? {
++        val items = Strategy.counterItems(profile)
++        if (items.isEmpty()) return null
++        val item = items[(clock / 60) % items.size]
++        return Advice(AdviceType.ITEM, "Siapkan ${item.name}", item.reason)
++    }
++
+     private fun farming(clock: Int): Advice {
++        val slot = clock / ROLE_TIP_ROTATE_S
++        profile.role?.let { role ->
++            if (slot % 3 == 2) itemAdvice(clock)?.let { return it }
++            val roleTips = Strategy.calmTips(role, clock >= LATE_GAME)
++            return roleTips[slot % roleTips.size]
++        }
+         val tips = when {
+@@ -285,2 +307,3 @@
+         const val TIP_ROTATE_S = 20
++        const val ROLE_TIP_ROTATE_S = 30
+ 
+diff --git a/app/src/main/java/com/mlcoach/offline/coach/Models.kt b/app/src/main/java/com/mlcoach/offline/coach/Models.kt
+--- a/app/src/main/java/com/mlcoach/offline/coach/Models.kt
++++ b/app/src/main/java/com/mlcoach/offline/coach/Models.kt
+@@ -21,2 +21,3 @@
+     DEFEND("DEFEND"),
++    ITEM("ITEM"),
+ }
+diff --git a/app/src/main/java/com/mlcoach/offline/service/CoachService.kt b/app/src/main/java/com/mlcoach/offline/service/CoachService.kt
+--- a/app/src/main/java/com/mlcoach/offline/service/CoachService.kt
++++ b/app/src/main/java/com/mlcoach/offline/service/CoachService.kt
+@@ -111,2 +111,3 @@
+                     intervalSeconds = it.intervalSeconds,
++                    profile = it.profile,
+                     advice = CoachUiState.IDLE_ADVICE.copy(reason = "Buka Mobile Legends"),
+@@ -160,2 +161,3 @@
+         }
++        engine.profile = CoachStore.state.value.profile
+         val result = engine.update(HudParser.parse(lines), now)
+diff --git a/app/src/main/java/com/mlcoach/offline/service/FloatingPanel.kt b/app/src/main/java/com/mlcoach/offline/service/FloatingPanel.kt
+--- a/app/src/main/java/com/mlcoach/offline/service/FloatingPanel.kt
++++ b/app/src/main/java/com/mlcoach/offline/service/FloatingPanel.kt
+@@ -55,2 +55,6 @@
+             addView(composeView)
++            // Isi panel bisa bertambah tinggi atau layar berputar; jangan sampai terpotong.
++            addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
++                if (r - l != oldR - oldL || b - t != oldB - oldT) post { keepOnScreen() }
++            }
+         }
+@@ -87,2 +91,4 @@
+         moveTo(view, params.x, params.y)
++        // Ukuran layar kadang baru berubah sesaat setelah rotasi.
++        view.postDelayed({ if (root === view) moveTo(view, params.x, params.y) }, 600)
+     }
+diff --git a/app/src/main/java/com/mlcoach/offline/ui/FloatingCoach.kt b/app/src/main/java/com/mlcoach/offline/ui/FloatingCoach.kt
+--- a/app/src/main/java/com/mlcoach/offline/ui/FloatingCoach.kt
++++ b/app/src/main/java/com/mlcoach/offline/ui/FloatingCoach.kt
+@@ -27,2 +27,3 @@
+ import com.mlcoach.offline.CoachUiState
++import com.mlcoach.offline.coach.AdviceType
+ import kotlinx.coroutines.flow.update
+@@ -55,3 +56,10 @@
+     ) {
+-        Text(state.advice.type.label, color = state.advice.type.color, fontSize = 15.sp, fontWeight = FontWeight.Black)
++        // Saat diperkecil, kalimat hanya muncul bila ada yang penting.
++        val calm = state.advice.type in listOf(AdviceType.WAITING, AdviceType.FARMING, AdviceType.ITEM)
++        Text(
++            if (calm) state.advice.type.label else state.advice.headline,
++            color = state.advice.type.color,
++            fontSize = if (calm) 14.sp else 18.sp,
++            fontWeight = FontWeight.Black,
++        )
+     }
+diff --git a/app/src/main/java/com/mlcoach/offline/ui/HomeScreen.kt b/app/src/main/java/com/mlcoach/offline/ui/HomeScreen.kt
+--- a/app/src/main/java/com/mlcoach/offline/ui/HomeScreen.kt
++++ b/app/src/main/java/com/mlcoach/offline/ui/HomeScreen.kt
+@@ -7,2 +7,4 @@
+ import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.ExperimentalLayoutApi
++import androidx.compose.foundation.layout.FlowRow
+ import androidx.compose.foundation.layout.ColumnScope
+@@ -29,2 +31,8 @@
+ import com.mlcoach.offline.CoachUiState
++import com.mlcoach.offline.coach.DATA_DATE
++import com.mlcoach.offline.coach.Damage
++import com.mlcoach.offline.coach.Profile
++import com.mlcoach.offline.coach.Role
++import com.mlcoach.offline.coach.Strategy
++import com.mlcoach.offline.coach.Threat
+ 
+@@ -40,2 +48,3 @@
+     onInterval: (Int) -> Unit,
++    onProfile: (Profile) -> Unit,
+ ) {
+@@ -81,2 +90,4 @@
+ 
++        StrategyCards(state.profile, onProfile)
++
+         Card {
+@@ -122,2 +133,70 @@
+ 
++@Composable
++private fun StrategyCards(profile: Profile, onProfile: (Profile) -> Unit) {
++    Card {
++        CardTitle("Role kamu")
++        Choices(Role.entries, { it.label }, { it == profile.role }) { role ->
++            val damage = when (role) {
++                Role.MID -> Damage.MAGIC
++                Role.ROAM -> Damage.TANK
++                else -> Damage.PHYSICAL
++            }
++            onProfile(profile.copy(role = role, damage = damage))
++        }
++        Spacer(Modifier.height(14.dp))
++        CardTitle("Jenis build")
++        Choices(Damage.entries, { it.label }, { it == profile.damage }) { onProfile(profile.copy(damage = it)) }
++    }
++    val role = profile.role ?: return
++    Card {
++        CardTitle("Saran hero ${role.label}")
++        Strategy.heroes(role).forEach { NameAndReason(it.name, it.reason) }
++        Text("Data $DATA_DATE. Meta bisa berubah.", color = CoachColors.Muted, fontSize = 14.sp)
++    }
++    Card {
++        CardTitle("Tim musuh punya apa?")
++        Choices(Threat.entries, { it.label }, { it in profile.threats }) { threat ->
++            val threats = if (threat in profile.threats) profile.threats - threat else profile.threats + threat
++            onProfile(profile.copy(threats = threats))
++        }
++        val counters = Strategy.counterItems(profile)
++        if (counters.isNotEmpty()) {
++            Spacer(Modifier.height(14.dp))
++            CardTitle("Item counter")
++            counters.forEach { NameAndReason(it.name, it.reason) }
++        }
++        Spacer(Modifier.height(14.dp))
++        CardTitle("Item inti")
++        Strategy.coreItems(role, profile.damage).forEach { NameAndReason(it.name, it.reason) }
++    }
++}
++
++@Composable
++private fun CardTitle(text: String) {
++    Text(text, color = CoachColors.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
++    Spacer(Modifier.height(8.dp))
++}
++
++@Composable
++private fun NameAndReason(name: String, reason: String) {
++    Column(Modifier.padding(bottom = 8.dp)) {
++        Text(name, color = CoachColors.GoldBright, fontSize = 17.sp, fontWeight = FontWeight.Bold)
++        Text(reason, color = CoachColors.Muted, fontSize = 15.sp)
++    }
++}
++
++@OptIn(ExperimentalLayoutApi::class)
++@Composable
++private fun <T> Choices(options: List<T>, label: (T) -> String, selected: (T) -> Boolean, onPick: (T) -> Unit) {
++    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
++        options.forEach { option ->
++            if (selected(option)) {
++                PrimaryButton(label(option), Modifier, true, { onPick(option) }, 15)
++            } else {
++                SecondaryButton(label(option), Modifier, true, { onPick(option) }, 15)
++            }
++        }
++    }
++}
++
+ @Composable
+diff --git a/app/src/main/java/com/mlcoach/offline/ui/Theme.kt b/app/src/main/java/com/mlcoach/offline/ui/Theme.kt
+--- a/app/src/main/java/com/mlcoach/offline/ui/Theme.kt
++++ b/app/src/main/java/com/mlcoach/offline/ui/Theme.kt
+@@ -27,2 +27,3 @@
+         AdviceType.DEFEND -> Color(0xFF6DB7FF)
++        AdviceType.ITEM -> Color(0xFFC79BFF)
+     }
+diff --git a/app/src/test/java/com/mlcoach/offline/coach/CoachEngineTest.kt b/app/src/test/java/com/mlcoach/offline/coach/CoachEngineTest.kt
+--- a/app/src/test/java/com/mlcoach/offline/coach/CoachEngineTest.kt
++++ b/app/src/test/java/com/mlcoach/offline/coach/CoachEngineTest.kt
+@@ -129,2 +129,30 @@
+     }
++
++    @Test fun `saran objektif mengikuti role`() {
++        engine.profile = Profile(Role.JUNGLER)
++        warmUp(90)
++        assertEquals("Simpan Retribution, ke Turtle", step(98, hud("1:38", 0, 0)).advice.headline)
++        engine.profile = Profile(Role.GOLD)
++        assertEquals("Tetap farm, awas gank", step(102, hud("1:42", 0, 0)).advice.headline)
++    }
++
++    @Test fun `item counter muncul setelah gugur`() {
++        engine.profile = Profile(Role.GOLD, Damage.PHYSICAL, setOf(Threat.HEAL))
++        warmUp(400)
++        step(408, hud("6:48", 0, 1, "You have been slain"))
++        val advice = step(422, hud("7:02", 0, 1)).advice
++        assertEquals(AdviceType.ITEM, advice.type)
++        assertEquals("Siapkan Sea Halberd", advice.headline)
++    }
++
++    @Test fun `setiap role punya isi dan saran muat di panel`() {
++        for (role in Role.entries) {
++            assertEquals(5, Strategy.heroes(role).size)
++            val texts = (0..1300 step 5).mapNotNull { Strategy.timedAdvice(role, it)?.headline } +
++                listOf("Turtle", "Lord").flatMap {
++                    listOf(Strategy.beforeObjective(role, it), Strategy.duringObjective(role, it))
++                } + (Strategy.calmTips(role, false) + Strategy.calmTips(role, true)).map { it.headline }
++            texts.forEach { assertEquals(it, true, it.length <= 36) }
++        }
++    }
+ }
