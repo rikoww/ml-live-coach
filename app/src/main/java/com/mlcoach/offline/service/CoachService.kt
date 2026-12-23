@@ -42,6 +42,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -129,32 +130,34 @@ class CoachService : Service() {
         }
     }
 
-    private suspend fun monitor(granted: MediaProjection) {
-        val grabber = ScreenGrabber(this, granted)
+    private suspend fun monitor(granted: MediaProjection) = withContext(Dispatchers.Default.limitedParallelism(1)) {
+        val grabber = ScreenGrabber(this@CoachService, granted)
         val ocr = OfflineOcr()
         val coach = LiveCoach()
-        var lastTextAt = 0L
-        var failures = 0
         try {
-            while (scope.isActive) {
-                val started = SystemClock.elapsedRealtime()
-                if (!CoachStore.appVisible) {
-                    try {
-                        val textDue = started - lastTextAt >= CoachStore.state.value.intervalSeconds * 1000L
-                        if (textDue) lastTextAt = started
-                        analyzeOnce(grabber, ocr, coach, started, textDue)
-                        failures = 0
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        Log.w(TAG, "Screenshot gagal dianalisis", e)
-                        if (++failures == 3) {
-                            CoachStore.state.update { it.copy(message = "Layar gagal dibaca: ${e.message}") }
+            coroutineScope {
+                var textJob: Job? = null
+                var lastTextAt = 0L
+                while (isActive) {
+                    val started = SystemClock.elapsedRealtime()
+                    if (!CoachStore.appVisible) guarded {
+                        val hidden = withContext(Dispatchers.Main) { panel.bounds() }
+                        val image = grabber.grab(hidden) ?: return@guarded
+                        coach.profile = CoachStore.state.value.profile
+                        val vision = GameVision.read(image.toFrame())
+                        publish(coach, coach.onVision(vision, started), vision, null, started)
+                        // OCR berjalan terpisah supaya peringatan HP dan minimap tidak menunggu teks selesai dibaca.
+                        val interval = CoachStore.state.value.intervalSeconds * 1000L
+                        if (textJob?.isActive != true && started - lastTextAt >= interval) {
+                            lastTextAt = started
+                            textJob = launch { guarded { readText(image, ocr, coach, vision, started) } }
+                        } else {
+                            image.recycle()
                         }
                     }
+                    val elapsed = SystemClock.elapsedRealtime() - started
+                    delay((VISION_INTERVAL_MS - elapsed).coerceAtLeast(400L))
                 }
-                val elapsed = SystemClock.elapsedRealtime() - started
-                delay((VISION_INTERVAL_MS - elapsed).coerceAtLeast(400L))
             }
         } finally {
             grabber.release()
@@ -165,30 +168,35 @@ class CoachService : Service() {
         }
     }
 
-    private suspend fun analyzeOnce(grabber: ScreenGrabber, ocr: OfflineOcr, coach: LiveCoach, now: Long, readText: Boolean) {
-        val hidden = withContext(Dispatchers.Main) { panel.bounds() }
-        val image = grabber.grab(hidden) ?: return
+    private var failures = 0
+
+    private suspend fun guarded(block: suspend () -> Unit) {
         try {
-            val frame = image.toFrame()
-            coach.profile = CoachStore.state.value.profile
-            val vision = GameVision.read(frame)
-            var result = coach.onVision(vision, now)
-            var texts: List<String>? = null
-            if (readText) {
-                val text = ocr.read(image)
-                val board = ScoreboardParser.parse(text.lines)
-                val right = ScoreboardParser.parsePit(text.pitRight)
-                val left = ScoreboardParser.parsePit(text.pitLeft)
-                val reading = HudParser.parse(text.lines).copy(
-                    kda = if (board == null) ScoreboardParser.parseKda(text.lines) else null,
-                    pitSeconds = if (board == null) right ?: left else null,
-                    pitIsRight = right != null,
-                )
-                val hero = board?.let { GameVision.highlightedRow(frame, it.allyRows) }
-                result = coach.onText(reading, board, hero, now)
-                texts = text.lines.map { it.text }.distinct()
+            block()
+            failures = 0
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Log.w(TAG, "Screenshot gagal dianalisis", e)
+            if (++failures == 3) {
+                CoachStore.state.update { it.copy(message = "Layar gagal dibaca: ${e.message}") }
             }
-            publish(coach, result, vision, texts, now)
+        }
+    }
+
+    private suspend fun readText(image: Bitmap, ocr: OfflineOcr, coach: LiveCoach, vision: VisionReading?, now: Long) {
+        try {
+            val text = ocr.read(image)
+            val board = ScoreboardParser.parse(text.lines)
+            val right = ScoreboardParser.parsePit(text.pitRight)
+            val left = ScoreboardParser.parsePit(text.pitLeft)
+            val reading = HudParser.parse(text.lines).copy(
+                kda = if (board == null) ScoreboardParser.parseKda(text.lines) else null,
+                pitSeconds = if (board == null) right ?: left else null,
+                pitIsRight = right != null,
+            )
+            val hero = board?.let { GameVision.highlightedRow(image.toFrame(), it.allyRows) }
+            publish(coach, coach.onText(reading, board, hero, now), vision, text.lines.map { it.text }.distinct(), now)
         } finally {
             image.recycle()
         }
@@ -198,6 +206,9 @@ class CoachService : Service() {
         val report = coach.report
         if (report != null && report !== CoachStore.state.value.report) saveReport(report)
         val board = coach.scoreboard
+        if (result.advice.headline != CoachStore.state.value.advice.headline) {
+            Log.i(TAG, "saran ${result.clockSeconds?.let(::formatClock)}: ${result.advice.headline} (${result.advice.reason})")
+        }
         CoachStore.state.update {
             if (!it.running) return@update it
             it.copy(
@@ -205,7 +216,7 @@ class CoachService : Service() {
                 clock = result.clockSeconds?.let(::formatClock),
                 score = if (result.allyKills != null) "${result.allyKills} - ${result.enemyKills}" else null,
                 nextObjective = result.nextObjective,
-                detected = vision?.describe(),
+                detected = if (texts == null) vision?.describe() else it.detected,
                 roster = board?.let { b ->
                     listOfNotNull(
                         coach.ownHero?.let { hero -> "Hero kamu: $hero" },
@@ -216,7 +227,7 @@ class CoachService : Service() {
                 } ?: it.roster,
                 lastTexts = texts ?: it.lastTexts,
                 framesAnalyzed = it.framesAnalyzed + 1,
-                lastDurationMs = SystemClock.elapsedRealtime() - now,
+                lastDurationMs = if (texts != null) SystemClock.elapsedRealtime() - now else it.lastDurationMs,
                 message = null,
             )
         }

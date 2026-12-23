@@ -54,7 +54,8 @@ class LiveCoach(private val engine: CoachEngine = CoachEngine()) {
         if (ended || (before != null && after != null && after < before - 60)) finishMatch()
         lastText = result
         if (after != null) log.text(after, reading, result, board, ownHero, vision, nowMs)
-        return choose(nowMs)
+        // OCR selesai lebih lambat dari pembacaan gambar, jadi saran dipilih untuk waktu terbaru.
+        return choose(maxOf(nowMs, visionAtMs))
     }
 
     fun onVision(reading: VisionReading?, nowMs: Long): CoachResult {

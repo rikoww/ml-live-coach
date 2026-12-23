@@ -38,13 +38,13 @@ class FakeGame : Activity() {
                 val clock = 80 + t
                 c.drawColor(Color.rgb(40, 70, 50))
                 rect(c, 70f, 0f, 228f, 228f, Color.rgb(70, 95, 100))
-                val board = t in 60..79
+                val board = t in 90..129
                 text(c, "%d:%02d".format(clock / 60, clock % 60), w / 2, 24f, 20f)
                 if (board) { board(c, w); postInvalidateDelayed(500); return }
                 text(c, "5", w / 2 - 58, 26f, 22f)
                 text(c, "3", w / 2 + 58, 26f, 22f)
                 listOf("3", "0", "1").forEachIndexed { i, v -> text(c, v, w - 350 + i * 55, 37f, 20f) }
-                val low = t in 30..59
+                val low = t in 60..89
                 val hp = if (low) 0.22f else 0.95f
                 val x = w / 2 - 67
                 rect(c, x, 268f, 122f, 12f, Color.rgb(71, 71, 71))
@@ -54,8 +54,8 @@ class FakeGame : Activity() {
                 hero(c, 0.25f, 0.70f, Color.rgb(95, 254, 138))
                 hero(c, 0.10f, 0.45f, Color.rgb(94, 208, 254))
                 if (low) hero(c, 0.35f, 0.62f, Color.rgb(253, 66, 129))
-                if (t >= 80) listOf(0.35f to 0.62f, 0.30f to 0.55f, 0.38f to 0.75f).forEach { hero(c, it.first, it.second, Color.rgb(253, 66, 129)) }
-                if (t < 40) text(c, "${40 - t}", 228f, 164f, 17f)
+                if (t >= 130) listOf(0.35f to 0.62f, 0.30f to 0.55f, 0.38f to 0.75f).forEach { hero(c, it.first, it.second, Color.rgb(253, 66, 129)) }
+                if (t < 70) text(c, "${70 - t}", 228f, 164f, 17f)
                 postInvalidateDelayed(500)
             }
             fun board(c: Canvas, w: Float) {
