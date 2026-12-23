@@ -186,8 +186,10 @@ class CoachService : Service() {
 
     private suspend fun readText(image: Bitmap, ocr: OfflineOcr, coach: LiveCoach, vision: VisionReading?, now: Long) {
         try {
-            val text = ocr.read(image)
+            val text = ocr.read(image, boardLikely = vision?.mapVisible == false)
             val board = ScoreboardParser.parse(text.lines)
+            if (System.getProperty("mlcoach.debug") != null) Log.d(TAG, "teks: " + text.lines.joinToString("|") { it.text })
+            if (board != null) Log.i(TAG, "papan: ${board.allies} lawan ${board.enemies}, gold ${board.allyGold}")
             val right = ScoreboardParser.parsePit(text.pitRight)
             val left = ScoreboardParser.parsePit(text.pitLeft)
             val reading = HudParser.parse(text.lines).copy(

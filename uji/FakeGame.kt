@@ -13,6 +13,7 @@ import android.view.WindowInsets
 class FakeGame : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        System.setProperty("mlcoach.debug", "1")
         window.attributes.layoutInDisplayCutoutMode = 3
         window.setDecorFitsSystemWindows(false)
         val start = SystemClock.elapsedRealtime()
