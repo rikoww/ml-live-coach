@@ -12,8 +12,8 @@ android {
         applicationId = "com.mlcoach.offline"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.0.0"
+        versionCode = 5
+        versionName = "3.0.0"
 
         // HP fisik saja (ARM). Tambahkan "x86_64" bila ingin memakai emulator.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -60,6 +60,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.mlkit.text.recognition)
+    implementation(libs.okhttp)
 
     testImplementation(libs.junit)
 }

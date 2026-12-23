@@ -2,47 +2,37 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Panel melayang -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <!-- MediaProjection wajib berjalan di foreground service bertipe mediaProjection -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <!-- Notifikasi dengan tombol STOP (Android 13+) -->
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Hanya untuk tersambung ke backend milik pengguna. Tanpa alamat server, tidak ada data yang dikirim. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Library ML Kit membawa izin INTERNET untuk telemetri. Izin itu dibuang di sini,
-         sehingga Android sendiri yang memblokir semua koneksi keluar dari aplikasi ini. -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
-
-    <queries>
-        <package android:name="com.mobile.legends" />
-    </queries>
-
+    <!-- usesCleartextTraffic: ws:// hanya diterima CoachClient untuk alamat jaringan lokal. -->
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.MLCoach">
+        android:theme="@style/Theme.MLCoach"
+        android:usesCleartextTraffic="true">
 
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Membuka rekaman langsung dari Galeri atau Files. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
         </activity>
 
-        <service
-            android:name=".service.CoachService"
-            android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
-
-        <!-- Komponen pengirim telemetri bawaan ML Kit dimatikan: tanpa backend terdaftar,
-             data statistik dibuang dan tidak pernah dijadwalkan untuk dikirim. -->
+        <!-- Telemetri bawaan ML Kit dimatikan. -->
         <service
             android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
             tools:node="remove" />

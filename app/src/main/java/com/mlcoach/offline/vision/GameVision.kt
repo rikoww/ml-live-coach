@@ -24,6 +24,9 @@ data class VisionReading(
     val self: MapPoint?,
     val allies: List<MapPoint>,
     val enemies: List<MapPoint>,
+    /** Seberapa utuh bentuk yang ditemukan, 0..1. Ini ukuran mutu bacaan, bukan peluang yang terkalibrasi. */
+    val barConfidence: Float = 0.9f,
+    val mapConfidence: Float = 0.9f,
 ) {
     val mapVisible: Boolean get() = self != null || allies.isNotEmpty()
 }
@@ -44,10 +47,18 @@ object GameVision {
         if (frame.width < frame.height * 1.5f) return null // game selalu lanskap
         val scale = frame.height / 720f
         val bar = findOwnBar(frame, scale)
-        val self = findRings(frame, scale, 0.16f, ::isSelfRing).maxByOrNull { it.second }?.first
-        val allies = findRings(frame, scale, 0.45f, ::isAllyRing).map { it.first }
-        val enemies = findRings(frame, scale, 0.34f, ::isEnemyRing).map { it.first }
-        return VisionReading(bar?.first, bar?.second, self, allies.take(4), enemies.take(5))
+        val self = findRings(frame, scale, 0.16f, ::isSelfRing).maxByOrNull { it.second }
+        val allies = findRings(frame, scale, 0.45f, ::isAllyRing).take(4)
+        val enemies = findRings(frame, scale, 0.34f, ::isEnemyRing).take(5)
+        // Cincin yang terputus lebih meragukan daripada cincin penuh.
+        val arcs = (listOfNotNull(self) + allies + enemies).map { it.second }
+        val mapConfidence = if (arcs.isEmpty()) 0f else 0.5f + 0.5f * arcs.min().coerceIn(0f, 1f)
+        return VisionReading(
+            bar?.first, bar?.second, self?.first, allies.map { it.first }, enemies.map { it.first },
+            // Bar mana di bawah bar hijau memastikan bahwa itu bar hero sendiri.
+            barConfidence = if (bar == null) 0f else if (bar.second != null) 0.95f else 0.7f,
+            mapConfidence = mapConfidence,
+        )
     }
 
     /** Baris pemain sendiri di papan skor berlatar lebih terang daripada baris teman. */

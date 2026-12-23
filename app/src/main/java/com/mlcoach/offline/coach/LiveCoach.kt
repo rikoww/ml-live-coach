@@ -325,8 +325,8 @@ class MatchLog {
 
         if (deaths != null) {
             grade(100 - deaths / minutes * 10 * 22)
-            lines += "Keputusan: mati $deaths kali" + if (deathsAfterWarning > 0) ", $deathsAfterWarning di antaranya setelah ada peringatan bahaya." else "."
-            if (deathsAfterWarning > 0) training += "Mundur begitu ada peringatan, jangan tunggu satu skill lagi."
+            lines += "Keputusan: mati $deaths kali" + if (deathsAfterWarning > 0) ", $deathsAfterWarning di antaranya sesaat setelah tanda bahaya terlihat." else "."
+            if (deathsAfterWarning > 0) training += "Mundur begitu HP rendah atau kalah jumlah, jangan tunggu satu skill lagi."
         } else lines += "Keputusan: jumlah kematian tidak terbaca."
 
         if (samples >= 40) {
