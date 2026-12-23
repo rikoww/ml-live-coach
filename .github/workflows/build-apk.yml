@@ -15,27 +15,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Terapkan perbaikan 1.0.1 (hanya sekali)
+      - name: Terapkan perubahan di folder bundle
         run: |
-          python3 - <<'PY'
-          import pathlib
-          def ganti(berkas, lama, baru):
-              p = pathlib.Path(berkas); s = p.read_text()
-              if lama in s: p.write_text(s.replace(lama, baru))
-          src = "app/src/main/java/com/mlcoach/offline/"
-          ganti(src + "coach/HudParser.kt",
-                r'Regex("""(?<![\d:])(\d{1,2})\s?[:;]\s?([0-5]\d)(?![\d:])""")',
-                r'Regex("""(?<!\d)(?<!:)(\d{1,2})\s?(?::|;)\s?([0-5]\d)(?!\d)(?!:)""")')
-          ganti(src + "service/CoachService.kt",
-                '} catch (e: Exception) {\n                        Log.w(',
-                '} catch (e: Throwable) {\n                        Log.w(')
-          ganti("app/build.gradle.kts", 'versionCode = 1\n', 'versionCode = 2\n')
-          ganti("app/build.gradle.kts", '"1.0.0"', '"1.0.1"')
-          PY
-          if ! git diff --quiet; then
+          if ls bundle/*.patch >/dev/null 2>&1; then
+            for p in bundle/*.patch; do git apply --recount --ignore-whitespace "$p"; done
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -qam "Perbaiki crash saat membaca jam pertandingan"
+            git rm -rqf bundle
+            git commit -qam "Terapkan perubahan kode"
             git push -q
           fi
 
@@ -82,11 +69,11 @@ jobs:
                       override fun onDraw(c: Canvas) {
                           c.drawColor(Color.rgb(30, 70, 45))
                           val t = ((SystemClock.elapsedRealtime() - mulai) / 1000).toInt()
-                          val jam = 180 + t
+                          val jam = 80 + t
                           cat.textSize = height * 0.045f
                           c.drawText("%d:%02d".format(jam / 60, jam % 60), width * 0.5f, height * 0.09f, cat)
-                          c.drawText(if (t < 20) "5" else "7", width * 0.43f, height * 0.09f, cat)
-                          c.drawText(if (t < 55) "3" else "7", width * 0.57f, height * 0.09f, cat)
+                          c.drawText(if (t < 45) "5" else "7", width * 0.43f, height * 0.09f, cat)
+                          c.drawText(if (t < 85) "3" else "7", width * 0.57f, height * 0.09f, cat)
                           postInvalidateDelayed(500)
                       }
                   })
@@ -123,18 +110,30 @@ jobs:
           adb shell appops set $P SYSTEM_ALERT_WINDOW allow
           adb shell am start -n $P/.MainActivity
           sleep 8
+          python3 /tmp/tap.py Jungler
+          sleep 1; foto 1-role
+          adb shell input swipe 540 1900 540 700 600
+          sleep 2
+          python3 /tmp/tap.py "Banyak heal"
+          python3 /tmp/tap.py "Banyak tank"
+          sleep 1; foto 2-item
+          adb shell input swipe 540 1900 540 900 600
+          sleep 2; foto 3-item-bawah
+          adb shell input swipe 540 500 540 2200 200
+          adb shell input swipe 540 500 540 2200 200
+          sleep 2
           python3 /tmp/tap.py START
           sleep 3
           python3 /tmp/tap.py Start
           sleep 4; PID1=$(adb shell pidof $P)
           adb shell am start -n $P/.FakeGame
-          sleep 16; foto 1-tenang
-          sleep 16; foto 2-unggul
-          sleep 32; foto 3-kalah
-          python3 /tmp/tap.py MINIMIZE
-          sleep 2; foto 4-kecil
+          sleep 24; foto 4-turtle
+          sleep 38; foto 5-unggul
+          sleep 40; foto 6-kalah
           adb shell am start -n $P/.MainActivity
-          sleep 5; foto 5-kembali
+          sleep 5
+          python3 /tmp/tap.py MINIMIZE
+          sleep 6; foto 7-kecil
           PID2=$(adb shell pidof $P)
           adb logcat -d -b main,system,crash > /tmp/hasil/logcat.txt
           echo "pid $PID1 -> $PID2"
