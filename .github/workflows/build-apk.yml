@@ -84,6 +84,7 @@ jobs:
           adb logcat -G 16M; adb logcat -c
           adb install -g app/build/outputs/apk/debug/app-debug.apk
           adb shell appops set $P SYSTEM_ALERT_WINDOW allow
+          adb shell settings put secure immersive_mode_confirmations confirmed
           adb shell am start -n $P/.MainActivity
           sleep 8
           adb shell settings put global hide_error_dialogs 1
@@ -97,11 +98,11 @@ jobs:
           python3 /tmp/tap.py Start
           sleep 4; PID1=$(adb shell pidof $P)
           adb shell am start -n $P/.FakeGame
-          sleep 22; foto 1-rotasi
-          sleep 22; foto 2-hp-rendah
-          sleep 30; foto 3-papan
+          sleep 38; foto 1-rotasi
+          sleep 32; foto 2-hp-rendah
+          sleep 48; foto 3-papan
           sleep 22; foto 4-kalah-jumlah
-          sleep 45
+          sleep 60
           adb shell am start -n $P/.MainActivity
           sleep 4; foto 5-kembali
           adb shell input swipe 540 1900 540 300 300
@@ -118,6 +119,11 @@ jobs:
           PID2=$(adb shell pidof $P)
           adb logcat -d -b main,system,crash > /tmp/hasil/logcat.txt
           echo "pid $PID1 -> $PID2"
+          grep 'CoachService' /tmp/hasil/logcat.txt | grep 'saran' > /tmp/hasil/saran.txt
+          cat /tmp/hasil/saran.txt
+          for S in "Rotasi ke Turtle sekarang" "Mundur sekarang!" "Mundur, kalah jumlah"; do
+            grep -q "$S" /tmp/hasil/saran.txt || echo "tidak ketemu saran: $S"
+          done
           if [ -n "$PID1" ] && [ "$PID1" = "$PID2" ]; then echo LOLOS > /tmp/hasil/status.txt; else echo CRASH > /tmp/hasil/status.txt; fi
           SH
 
