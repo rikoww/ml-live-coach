@@ -123,6 +123,19 @@ class LiveCoachTest {
         assertTrue(report.lines.any { "Farming: buka papan skor" in it })
     }
 
+    @Test fun `rotasi ke objektif ikut dinilai dan label mengikuti waktu`() {
+        for (t in 60..126 step 6) text(t, pit = if (t >= 100) 150 - t else null)
+        var label: String? = null
+        for (t in 128..200 step 2) {
+            val r = see(t, 0.9f, MapPoint(0.65f, 0.6f))
+            if (t == 140) label = r.nextObjective
+            if (t % 8 == 0) text(t)
+        }
+        assertEquals("Turtle 0:10", label)
+        coach.finishMatch()
+        assertTrue(coach.report!!.lines.any { "hadir di 1 dari 1" in it })
+    }
+
     @Test fun `match terlalu singkat tidak dinilai`() {
         text(10); text(14)
         coach.finishMatch()

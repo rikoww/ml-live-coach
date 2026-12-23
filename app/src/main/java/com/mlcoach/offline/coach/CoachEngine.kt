@@ -71,6 +71,8 @@ class CoachEngine(private val timings: ObjectiveTimings = ObjectiveTimings()) {
 
     fun adviceAt(nowMs: Long): Advice? = currentClock(nowMs)?.let { decide(it, nowMs) }
 
+    fun labelAt(clock: Int): String = objectiveLabel(clock)
+
     fun nextObjective(clock: Int): Objective? {
         val turtle = turtleNext
         val (name, at) = if (turtle != null && clock < timings.lordFirst) "Turtle" to turtle else "Lord" to lordNext

@@ -21,6 +21,7 @@ class LiveCoach(private val engine: CoachEngine = CoachEngine()) {
     private var enemySeenAtMs = 0L
     private var lastText: CoachResult? = null
     private var clockSeenAtMs = 0L
+    private var latestMs = 0L
 
     private var shown: Candidate? = null
     private var shownAtMs = 0L
@@ -53,9 +54,9 @@ class LiveCoach(private val engine: CoachEngine = CoachEngine()) {
         // Jam mundur jauh = pertandingan baru; jam hilang lama = pertandingan sudah selesai.
         if (ended || (before != null && after != null && after < before - 60)) finishMatch()
         lastText = result
-        if (after != null) log.text(after, reading, result, board, ownHero, vision, nowMs)
+        if (after != null) log.text(after, reading, result, board, ownHero, nowMs)
         // OCR selesai lebih lambat dari pembacaan gambar, jadi saran dipilih untuk waktu terbaru.
-        return choose(maxOf(nowMs, visionAtMs))
+        return choose(nowMs)
     }
 
     fun onVision(reading: VisionReading?, nowMs: Long): CoachResult {
@@ -63,7 +64,10 @@ class LiveCoach(private val engine: CoachEngine = CoachEngine()) {
             vision = reading
             visionAtMs = nowMs
             if (enemySeenAtMs == 0L || reading.enemies.isNotEmpty()) enemySeenAtMs = nowMs
-            if (engine.clockAt(nowMs) != null) log.vision(reading, nowMs)
+            engine.clockAt(nowMs)?.let { clock ->
+                log.vision(reading, nowMs)
+                log.objective(clock, engine.nextObjective(clock), reading.self)
+            }
         }
         return choose(nowMs)
     }
@@ -79,9 +83,11 @@ class LiveCoach(private val engine: CoachEngine = CoachEngine()) {
 
     // ---------------------------------------------------------------- pemilihan saran
 
-    private fun choose(nowMs: Long): CoachResult {
+    private fun choose(atMs: Long): CoachResult {
+        val nowMs = maxOf(atMs, latestMs)
+        latestMs = nowMs
         val clock = engine.clockAt(nowMs)
-        val base = lastText?.copy(clockSeconds = clock) ?: CoachResult(
+        val base = lastText?.copy(clockSeconds = clock, nextObjective = clock?.let(engine::labelAt)) ?: CoachResult(
             Advice(AdviceType.WAITING, "Menunggu pertandingan", "Jam pertandingan belum terbaca"), null, null, null, null,
         )
         if (clock == null) {
@@ -264,7 +270,7 @@ class MatchLog {
         if (near > 0 || (v.hp ?: 1f) < 0.5f) lastDanger = v
     }
 
-    fun text(clock: Int, reading: HudReading, result: CoachResult, board: Scoreboard?, hero: String?, v: VisionReading?, nowMs: Long) {
+    fun text(clock: Int, reading: HudReading, result: CoachResult, board: Scoreboard?, hero: String?, nowMs: Long) {
         if (firstClock == null) firstClock = clock
         lastClock = clock
         result.allyKills?.let { teamKills = it }
@@ -281,19 +287,20 @@ class MatchLog {
         if (kda == null && GameEvent.PLAYER_DEAD in reading.events && nowMs - lastTextDeath > 20_000) {
             lastTextDeath = nowMs; textDeaths++; death(nowMs)
         }
-        val objective = result.objective
-        if (objective != null && objective.confirmed && objective.pit != null && objective.inSeconds in 0..6 && clock - lastObjectiveClock > 60) {
-            v?.self?.let { self ->
-                lastObjectiveClock = clock
-                objectives++
-                if (self.distanceTo(objective.pit) < 0.32f) objectivesAttended++
-            }
-        }
         if (board != null && hero != null && board.allyGold.size >= 4) {
             heroGold = board.allyGold[hero]
             averageGold = board.allyGold.values.average().toInt()
             goldClock = clock
         }
+    }
+
+    /** Dicatat sekali per kemunculan, saat hitung mundur dari minimap hampir habis. */
+    fun objective(clock: Int, objective: Objective?, self: MapPoint?) {
+        val pit = objective?.pit ?: return
+        if (self == null || objective.inSeconds !in 0..6 || clock - lastObjectiveClock <= 60) return
+        lastObjectiveClock = clock
+        objectives++
+        if (self.distanceTo(pit) < 0.32f) objectivesAttended++
     }
 
     private var lastTextDeath = 0L

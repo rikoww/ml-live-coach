@@ -70,7 +70,8 @@ object ScoreboardParser {
             .mapNotNull { line -> Heroes.match(line.text)?.let { it to line } }
         val left = names.filter { it.second.left in 0.17f..0.24f }.distinctBy { it.first }.sortedBy { it.second.centerY }
         val right = names.filter { it.second.right in 0.77f..0.83f }.distinctBy { it.first }.sortedBy { it.second.centerY }
-        if (left.size < 3 || right.size < 3) return null
+        // Satu sisi boleh tertutup panel; yang tidak terbaca tetap kosong.
+        if (left.size < 3 && right.size < 3) return null
 
         val numbers = lines.mapNotNull { line -> line.text.trim().toIntOrNull()?.let { line to it } }
         val gold = left.mapNotNull { (hero, row) ->
