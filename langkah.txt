@@ -1,0 +1,17 @@
+Performing Streamed Install
+Success
+Starting: Intent { cmp=com.mlcoach.offline/.MainActivity }
+1-buka pid=2216
+tidak ketemu ['START']
+2-izin pid=2216
+tidak ketemu ['Start', 'Share screen', 'Next', 'Start now']
+3-mulai pid=2216
+Starting: Intent { act=android.settings.SETTINGS }
+4-potret pid=2216
+5-lanskap pid=2216
+Starting: Intent { act=android.settings.DATE_SETTINGS }
+6-lanskap2 pid=2216
+7-potret2 pid=2216
+Starting: Intent { cmp=com.mlcoach.offline/.MainActivity }
+Warning: Activity not started, its current task has been brought to the front
+8-kembali pid=2216
