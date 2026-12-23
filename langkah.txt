@@ -1,0 +1,32 @@
+Performing Streamed Install
+Success
+/tmp/uji.mp4: 1 file pushed, 0 skipped. 5.8 MB/s (676718 bytes in 0.111s)
+Starting: Intent { cmp=com.mlcoach.offline/.MainActivity }
+ketuk ML COACH
+1-awal pid=2165
+ketuk Jungler
+Starting: Intent { act=android.intent.action.VIEW dat=file:///... typ=video/mp4 cmp=com.mlcoach.offline/.MainActivity }
+Warning: Activity not started, intent has been delivered to currently running top-most instance.
+2-proses pid=2165
+           TOTAL PSS:   127520            TOTAL RSS:   207332       TOTAL SWAP PSS:    13174
+3-hasil pid=2165
+           TOTAL PSS:   101585            TOTAL RSS:   181940       TOTAL SWAP PSS:    12934
+4-evaluasi pid=2165
+ketuk 14sp
+5-ukuran pid=2165
+Starting: Intent { cmp=com.mlcoach.offline/.MainActivity }
+6-dibuka-ulang pid=6793
+ketuk TONTON DENGAN COACH
+7-tonton pid=6793
+ketuk Mundur sekarang!
+8-panel-hp-rendah pid=6793
+ketuk PANEL MINI
+9-panel-mini pid=6793
+a-mendatar pid=6793
+12-23 21:19:20.527  2165  4034 I MLCoach : selesai: video 180s, 120 gambar, 30 OCR, 279511 ms, RAM 124 MB
+12-23 21:19:20.530  2165  4034 I MLCoach : momen 30s LOCAL: Rotasi ke Turtle sekarang (Muncul 40 detik lagi, posisimu masih jauh) 0.9
+12-23 21:19:20.530  2165  4034 I MLCoach : momen 51s LOCAL: Simpan Retribution, ke Turtle (Turtle muncul sekitar 19 detik lagi) 0.9
+12-23 21:19:20.530  2165  4034 I MLCoach : momen 60s LOCAL: Mundur sekarang! (HP 21% dan 1 musuh dekat) 0.95
+12-23 21:19:20.530  2165  4034 I MLCoach : momen 120s LOCAL: Mundur, kalah jumlah (3 musuh dekat, temanmu 0) 0.9375
+12-23 21:19:20.530  2165  4034 I MLCoach : nilai 40: Keputusan: jumlah kematian tidak terbaca. | Positioning: 0% waktu sendirian di area musuh, 20% waktu HP rendah di dekat musuh. | Rotasi: hadir di 0 dari 1 kemunculan Turtle atau Lord yang terbaca. | Macro: keterlibatan kill belum cukup data. | Farming: gold 1973 di menit 3, 125% dari rata-rata tim.
+pid 2165 2165 6793

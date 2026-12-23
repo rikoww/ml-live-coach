@@ -1,0 +1,6 @@
+12-23 21:19:20.527  2165  4034 I MLCoach : selesai: video 180s, 120 gambar, 30 OCR, 279511 ms, RAM 124 MB
+12-23 21:19:20.530  2165  4034 I MLCoach : momen 30s LOCAL: Rotasi ke Turtle sekarang (Muncul 40 detik lagi, posisimu masih jauh) 0.9
+12-23 21:19:20.530  2165  4034 I MLCoach : momen 51s LOCAL: Simpan Retribution, ke Turtle (Turtle muncul sekitar 19 detik lagi) 0.9
+12-23 21:19:20.530  2165  4034 I MLCoach : momen 60s LOCAL: Mundur sekarang! (HP 21% dan 1 musuh dekat) 0.95
+12-23 21:19:20.530  2165  4034 I MLCoach : momen 120s LOCAL: Mundur, kalah jumlah (3 musuh dekat, temanmu 0) 0.9375
+12-23 21:19:20.530  2165  4034 I MLCoach : nilai 40: Keputusan: jumlah kematian tidak terbaca. | Positioning: 0% waktu sendirian di area musuh, 20% waktu HP rendah di dekat musuh. | Rotasi: hadir di 0 dari 1 kemunculan Turtle atau Lord yang terbaca. | Macro: keterlibatan kill belum cukup data. | Farming: gold 1973 di menit 3, 125% dari rata-rata tim.
